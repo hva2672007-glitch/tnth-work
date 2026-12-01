@@ -143,7 +143,7 @@ export default function MembersPage() {
   const [portalQuery, setPortalQuery] = useState("");
   const [portalResults, setPortalResults] = useState<PortalAccountItem[]>([]);
   const [selectedExtId, setSelectedExtId] = useState("");
-  const [grantRole, setGrantRole] = useState<Exclude<MemberRole, "HEAD">>(
+  const [grantRole, setGrantRole] = useState<MemberRole>(
     grantCollabOnly ? "COLLABORATOR" : "MEMBER",
   );
   const [grantTeamId, setGrantTeamId] = useState("");
@@ -289,6 +289,10 @@ export default function MembersPage() {
 
   const handleCreateLocalMember = async () => {
     if (!localDisplayName.trim() || !localUsername.trim() || !localPassword || !grantTeamId) return;
+    if (!grantCollabOnly && grantRole === "HEAD") {
+      setError("Tài khoản nội bộ không cấp được Bậc 01.01 — hãy cấp 01.01 cho tài khoản cổng thông tin.");
+      return;
+    }
     setLocalSubmitting(true);
     setError(null);
     setNotice(null);
@@ -579,7 +583,7 @@ export default function MembersPage() {
                     <select
                       value={grantCollabOnly ? "COLLABORATOR" : grantRole}
                       disabled={grantCollabOnly}
-                      onChange={(e) => setGrantRole(e.target.value as Exclude<MemberRole, "HEAD">)}
+                      onChange={(e) => setGrantRole(e.target.value as MemberRole)}
                       className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs disabled:bg-slate-100"
                     >
                       <option value="COLLABORATOR">{ROLE_LABELS.COLLABORATOR.full}</option>
@@ -591,6 +595,7 @@ export default function MembersPage() {
                           <option value="DEPUTY">{ROLE_LABELS.DEPUTY.full}</option>
                           <option value="DEPUTY_INSPECTOR">{ROLE_LABELS.DEPUTY_INSPECTOR.full}</option>
                           <option value="ACTING_HEAD">{ROLE_LABELS.ACTING_HEAD.full}</option>
+                          <option value="HEAD">{ROLE_LABELS.HEAD.full}</option>
                           <option value="OBSERVER">{ROLE_LABELS.OBSERVER.full}</option>
                         </>
                       )}
@@ -713,7 +718,7 @@ export default function MembersPage() {
                   <select
                     value={grantCollabOnly ? "COLLABORATOR" : grantRole}
                     disabled={grantCollabOnly}
-                    onChange={(e) => setGrantRole(e.target.value as Exclude<MemberRole, "HEAD">)}
+                    onChange={(e) => setGrantRole(e.target.value as MemberRole)}
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs disabled:bg-slate-100"
                   >
                     <option value="COLLABORATOR">{ROLE_LABELS.COLLABORATOR.full}</option>

@@ -9,6 +9,7 @@ export const runtime = "nodejs";
 const GrantAccessSchema = z.object({
   externalAccountId: z.string().min(1),
   role: z.enum([
+    "HEAD",
     "ACTING_HEAD",
     "DEPUTY_INSPECTOR",
     "DEPUTY",

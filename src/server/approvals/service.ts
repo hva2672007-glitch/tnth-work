@@ -252,17 +252,7 @@ export async function proposePromoteActingHead(
       throw new AppError(400, "INVALID_TARGET", "Đối tượng đề xuất phải đang giữ chức vụ Quyền Trưởng Ban Biên tập (Bậc 01.02).");
     }
 
-    // Kiểm tra có HEAD đang hiệu lực không (tối đa 1 HEAD theo mục 5.1 & REG-03)
-    const activeHead = await tx.query<{ id: string; display_name: string }>(
-      `SELECT id, display_name FROM members WHERE role = 'HEAD' AND access_enabled = true AND archived_at IS NULL AND activity_status <> 'INACTIVE'`,
-    );
-    if (activeHead.rows[0]) {
-      throw new AppError(
-        409,
-        "ACTIVE_HEAD_EXISTS",
-        `Hiện đang có Trưởng Ban Biên tập hiệu lực (${activeHead.rows[0].display_name}). Không thể tồn tại hai Bậc 01.01 đồng thời.`,
-      );
-    }
+    // Cho phép nhiều Bậc 01.01 cùng lúc (quyết định 02/12/2026) — không còn chặn khi đã có HEAD
 
     // Luôn ép ngưỡng ALL cho Bậc 03 theo yêu cầu gốc Word & mục 11.2
     const policy: PolicySnapshot = {
@@ -530,13 +520,6 @@ export async function applyApprovalRequest(actor: AuthActor, approvalId: string,
       );
       if (!targetCheck.rows[0] || targetCheck.rows[0].role !== "ACTING_HEAD") {
         throw new AppError(409, "TARGET_CHANGED", "Thành viên mục tiêu không còn ở Bậc 01.02.");
-      }
-
-      const activeHead = await tx.query<{ id: string }>(
-        `SELECT id FROM members WHERE role = 'HEAD' AND access_enabled = true AND archived_at IS NULL AND activity_status <> 'INACTIVE'`,
-      );
-      if (activeHead.rows[0]) {
-        throw new AppError(409, "ACTIVE_HEAD_EXISTS", "Hiện đã có Bậc 01.01 đang hiệu lực, không thể nâng cấp trùng.");
       }
 
       await tx.query(

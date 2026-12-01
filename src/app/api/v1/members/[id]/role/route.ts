@@ -8,6 +8,7 @@ export const runtime = "nodejs";
 
 const ChangeRoleSchema = z.object({
   newRole: z.enum([
+    "HEAD",
     "ACTING_HEAD",
     "DEPUTY_INSPECTOR",
     "DEPUTY",

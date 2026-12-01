@@ -344,14 +344,8 @@ describe("Integration End-to-End theo kịch bản mục 18.3", () => {
     const applied = await applyApprovalRequest(acting, regProp.approvalId);
     expect(applied.status).toBe("APPLIED");
 
-    // Nâng 01.02 → 01.01 bị chặn khi đang có HEAD hiệu lực
-    await expect(
-      proposePromoteActingHead(deputy, { targetMemberId: acting.memberId, reason: "Thử nâng khi vẫn còn HEAD" }),
-    ).rejects.toThrow();
-
-    // Khi HEAD ngừng hoạt động (chuyển giao) -> đề xuất nâng cần 100% cả 2 TEAM_LEAD (leadNd + leadMedia)
-    await query("UPDATE members SET activity_status = 'INACTIVE', access_enabled = false WHERE id = $1", [head.memberId]);
-
+    // Cho phép nhiều 01.01 (quyết định 02/12/2026): nâng 01.02 → 01.01 KHÔNG bị chặn khi đang có HEAD hiệu lực;
+    // đề xuất nâng vẫn cần 100% cả 2 TEAM_LEAD (leadNd + leadMedia)
     const promo = await proposePromoteActingHead(deputy, {
       targetMemberId: acting.memberId,
       reason: "Chuyển giao chức vụ Trưởng Ban",

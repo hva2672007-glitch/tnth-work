@@ -43,11 +43,16 @@ describe("Phân quyền 5 cấp bậc (ROLE-01 .. ROLE-05)", () => {
   const leadA = makeActor({ memberId: "leadA", role: "TEAM_LEAD", leadTeamIds: ["team-a"], teamIds: ["team-a"] });
   const memA = makeActor({ memberId: "memA", role: "MEMBER", teamIds: ["team-a"] });
 
-  it("01.01 cấp quyền 01.02 trở xuống, thu hồi 02/03/04; 01.02 chỉ xem danh sách người khác", () => {
+  it("01.01 cấp quyền mọi bậc (kể cả 01.01), thu hồi 01.01 khác/02/03/04; 01.02 chỉ xem danh sách người khác", () => {
     expect(can(head, "member.access.grant", { grantRole: "ACTING_HEAD" })).toBe(true);
-    expect(can(head, "member.access.grant", { grantRole: "HEAD" })).toBe(false);
+    expect(can(head, "member.access.grant", { grantRole: "HEAD" })).toBe(true);
     expect(can(head, "member.access.revoke", { targetMemberId: "deputy", targetRole: "DEPUTY" })).toBe(true);
     expect(can(head, "member.access.revoke", { targetMemberId: "acting", targetRole: "ACTING_HEAD" })).toBe(false);
+    expect(can(head, "member.access.revoke", { targetMemberId: "head2", targetRole: "HEAD" })).toBe(true);
+    expect(can(head, "member.access.revoke", { targetMemberId: "head", targetRole: "HEAD" })).toBe(false);
+    expect(canChangeMemberRole(head, { targetMemberId: "acting", targetRole: "ACTING_HEAD", targetTeamIds: [] }, "HEAD")).toBe(true);
+    expect(canChangeMemberRole(head, { targetMemberId: "head2", targetRole: "HEAD", targetTeamIds: [] }, "DEPUTY")).toBe(true);
+    expect(canChangeMemberRole(head, { targetMemberId: "head", targetRole: "HEAD", targetTeamIds: [] }, "DEPUTY")).toBe(false);
 
     expect(can(acting, "member.profile.view", { targetMemberId: "memA", targetRole: "MEMBER" })).toBe(true);
     expect(can(acting, "member.profile.edit", { targetMemberId: "memA", targetRole: "MEMBER" })).toBe(false);

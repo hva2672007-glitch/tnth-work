@@ -262,6 +262,7 @@ export async function listMembersDirectory(
 
     const resource = { targetMemberId: m.id, targetRole: m.role, targetTeamIds: teamIds };
     const candidateRoles: MemberRole[] = [
+      "HEAD",
       "ACTING_HEAD",
       "DEPUTY_INSPECTOR",
       "DEPUTY",

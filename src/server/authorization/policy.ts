@@ -98,7 +98,7 @@ function sharesLeadTeam(actor: AuthActor, teamIds?: string[]): boolean {
 
 /**
  * Kiểm tra quyền thay đổi cấp bậc (hạ cấp / nâng 05 → 04) theo bảng cơ cấu tổ chức mới:
- * - Bậc 01.01 (HEAD): hạ 02.01/02.02 → 03.01/03.02/04; hạ 03.01/03.02 → 04; chuyển 05 → 04
+ * - Bậc 01.01 (HEAD): đổi mọi bậc của người khác, kể cả nâng lên / hạ khỏi 01.01 (cho phép nhiều HEAD)
  * - Bậc 02.01 (DEPUTY_INSPECTOR): hạ 03.01/03.02 → 04; chuyển 05 → 04
  * - Bậc 02.02 (DEPUTY): chuyển 05 → 04
  * - Bậc 03.01 (TEAM_LEAD): chuyển 05 → 04 (trong tổ mình quản lý)
@@ -121,11 +121,9 @@ export function canChangeMemberRole(
     if (target.targetRole === "COLLABORATOR" && newRole === "MEMBER") {
       return true;
     }
-    // HEAD cũng có thể điều chỉnh linh hoạt các bậc dưới (trừ tự thay thế HEAD)
-    if (target.targetRole !== "HEAD" && newRole !== "HEAD") {
-      return true;
-    }
-    return false;
+    // Cho phép nhiều Bậc 01.01 cùng lúc: HEAD điều chỉnh mọi bậc của người khác, kể cả nâng lên /
+    // hạ khỏi 01.01 (không tự đổi bậc của mình — đã chặn ở đầu hàm, nên luôn còn ít nhất 1 HEAD)
+    return true;
   }
 
   if (actor.role === "DEPUTY_INSPECTOR") {
@@ -197,9 +195,8 @@ export function can(actor: AuthActor, action: PolicyAction, resource: PolicyReso
     }
 
     case "member.access.grant": {
-      if (actor.role === "HEAD") {
-        return !resource.grantRole || resource.grantRole !== "HEAD";
-      }
+      // Bậc 01.01 cấp được mọi bậc, kể cả 01.01 (cho phép nhiều Trưởng Ban)
+      if (actor.role === "HEAD") return true;
       // Bậc 03.02 (Tổ phó Tổ chuyên môn): cấp tài khoản cho Bậc 05 (Cộng tác viên)
       if (actor.role === "TEAM_DEPUTY") {
         return !resource.grantRole || resource.grantRole === "COLLABORATOR";
@@ -210,7 +207,8 @@ export function can(actor: AuthActor, action: PolicyAction, resource: PolicyReso
     case "member.access.revoke": {
       if (resource.targetMemberId === actor.memberId) return false;
       if (actor.role === "HEAD") {
-        return Boolean(resource.targetRole && resource.targetRole !== "HEAD" && resource.targetRole !== "ACTING_HEAD");
+        // Thu hồi được cả Bậc 01.01 khác (không tự thu hồi — chặn ở trên); 01.02 giữ quy tắc cũ
+        return Boolean(resource.targetRole && resource.targetRole !== "ACTING_HEAD");
       }
       if (isDeputyRole(actor.role)) {
         return Boolean(

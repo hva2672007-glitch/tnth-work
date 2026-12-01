@@ -40,6 +40,11 @@ Qua kiểm tra trực tiếp mã nguồn nhánh `main` (commit `010d946`):
 - Định dạng mật khẩu của cổng được sao chép ở `src/server/auth/portal-password.ts`; cổng đổi định dạng thì phải sửa theo.
 - `sso`/`bridge` vẫn còn trong mã nhưng chưa dùng được (cổng chưa có API, thiếu route `/api/v1/auth/start`).
 
+## 4c. Quyết định 02/12/2026: cho phép nhiều Bậc 01.01 (Trưởng Ban)
+- Thay quy tắc "tối đa một HEAD" (WEB_PHAN_CONG_SPEC mục 5.1, REG-03). Migration `0004` bỏ index `uq_members_single_active_head`; vẫn giữ tối đa một ACTING_HEAD.
+- HEAD cấp được 01.01 cho tài khoản cổng, nâng/hạ bậc và thu hồi quyền của HEAD khác. Không ai tự đổi bậc hay tự thu hồi mình, nên luôn còn ít nhất một HEAD.
+- Tài khoản nội bộ (local) không cấp được 01.01. Luồng biểu quyết nâng 01.02 → 01.01 không còn bị chặn khi đã có HEAD.
+
 ## 5. Các mặc định nghiệp vụ `[MẶC ĐỊNH]` (chưa phải quy chế đã Ban thông qua)
 - Một cấp bậc chính hiệu lực cho mỗi thành viên; tối đa 1 `HEAD` và 1 `ACTING_HEAD` đang hiệu lực (ràng buộc partial unique index ở PostgreSQL).
 - Trưởng và Phó Tổ chuyên môn (`LEADER`, `DEPUTY_LEADER`) có quyền mặc định như nhau trong phạm vi tổ mình lãnh đạo.
