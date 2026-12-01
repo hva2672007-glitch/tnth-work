@@ -9,7 +9,7 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build
+RUN npm run build && npm run build:jobs
 
 FROM node:22-alpine AS runner
 WORKDIR /app
@@ -25,6 +25,8 @@ COPY --from=builder --chown=node:node /app/.next/standalone ./
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 COPY --from=builder --chown=node:node /app/db ./db
 COPY --from=builder --chown=node:node /app/scripts ./scripts
+# Tác vụ định kỳ đã gộp sẵn (image chạy không có tsx và mã nguồn src/)
+COPY --from=builder --chown=node:node /app/dist/jobs.cjs ./scripts/jobs.cjs
 # Bảo đảm gói WASM của PGlite có mặt khi chạy chế độ APP_ENV=preview (chặn cứng ở production)
 COPY --from=deps --chown=node:node /app/node_modules/@electric-sql ./node_modules/@electric-sql
 

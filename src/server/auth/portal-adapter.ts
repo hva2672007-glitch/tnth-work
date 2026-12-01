@@ -1,4 +1,5 @@
 import { getConfig } from "@/server/config";
+import { query, queryOne } from "@/server/db";
 import { AppError } from "@/server/errors";
 
 export type PortalAccountStatus = "ACTIVE" | "PENDING" | "DISABLED" | "LOCKED" | "UNKNOWN";
@@ -27,7 +28,7 @@ export interface PortalPermissionResult {
 }
 
 export interface PortalIdentityProvider {
-  readonly mode: "mock" | "sso" | "bridge";
+  readonly mode: "mock" | "shared" | "sso" | "bridge";
   exchangeCode(code: string, verifier?: string): Promise<PortalIdentity>;
   getAccountStatus(externalAccountId: string): Promise<PortalIdentity>;
   searchAccounts(query: string, cursor?: string): Promise<{ items: PortalIdentity[]; nextCursor?: string }>;
@@ -148,6 +149,90 @@ class MockPortalAdapter implements PortalIdentityProvider {
   }
 }
 
+interface SharedAccountRow {
+  id: string;
+  username: string;
+  email: string | null;
+  display_name: string | null;
+  status: string;
+}
+
+const KNOWN_STATUSES: PortalAccountStatus[] = ["ACTIVE", "PENDING", "DISABLED", "LOCKED"];
+
+export function toPortalStatus(raw: string): PortalAccountStatus {
+  return KNOWN_STATUSES.includes(raw as PortalAccountStatus) ? (raw as PortalAccountStatus) : "UNKNOWN";
+}
+
+function toIdentity(row: SharedAccountRow): PortalIdentity {
+  return {
+    provider: "tnth",
+    externalAccountId: row.id,
+    username: row.username,
+    displayName: row.display_name?.trim() || row.username,
+    email: row.email ?? undefined,
+    status: toPortalStatus(row.status),
+  };
+}
+
+/**
+ * Dùng chung database với cổng thông tin: chỉ ĐỌC view `portal_accounts`
+ * (tạo bởi deploy/setup-shared-db.sql). Tài khoản đã xoá không còn trong view → UNKNOWN.
+ */
+class SharedDbPortalAdapter implements PortalIdentityProvider {
+  readonly mode = "shared" as const;
+
+  async exchangeCode(): Promise<PortalIdentity> {
+    throw new AppError(404, "NOT_FOUND", "Endpoint không khả dụng.");
+  }
+
+  async getAccountStatus(externalAccountId: string): Promise<PortalIdentity> {
+    const row = await queryOne<SharedAccountRow>(
+      `SELECT id, username, email, display_name, status FROM portal_accounts WHERE id = $1`,
+      [externalAccountId],
+    );
+    if (!row) {
+      return {
+        provider: "tnth",
+        externalAccountId,
+        username: `unknown_${externalAccountId}`,
+        displayName: "Tài khoản không tồn tại ở nguồn",
+        status: "UNKNOWN",
+      };
+    }
+    return toIdentity(row);
+  }
+
+  async searchAccounts(search: string, cursor?: string): Promise<{ items: PortalIdentity[]; nextCursor?: string }> {
+    // Thoát ký tự đại diện để "%" hay "_" người dùng gõ không khớp mọi tài khoản
+    const q = search.trim().toLowerCase().replace(/[\\%_]/g, "\\$&");
+    const offset = Math.max(0, Math.floor(Number(cursor) || 0));
+    const limit = 20;
+    const rows = await query<SharedAccountRow>(
+      `SELECT id, username, email, display_name, status FROM portal_accounts
+       WHERE $1 = '' OR id = $1
+          OR lower(username) LIKE '%' || $1 || '%'
+          OR lower(coalesce(email, '')) LIKE '%' || $1 || '%'
+          OR lower(coalesce(display_name, '')) LIKE '%' || $1 || '%'
+       ORDER BY lower(username)
+       LIMIT $2 OFFSET $3`,
+      [q, limit + 1, offset],
+    );
+    return {
+      items: rows.slice(0, limit).map(toIdentity),
+      nextCursor: rows.length > limit ? String(offset + limit) : undefined,
+    };
+  }
+
+  async requestPortalPermissionChange(): Promise<PortalPermissionResult> {
+    // View chỉ đọc: quyền quản trị cổng thông tin vẫn do quản trị viên cổng thực hiện thủ công
+    return {
+      mode: "MANUAL_FALLBACK",
+      status: "PENDING",
+      message: "Yêu cầu đã được ghi nhận ở trạng thái chờ quản trị viên cổng thông tin xác nhận thực thi.",
+    };
+  }
+}
+
 class HttpPortalAdapter implements PortalIdentityProvider {
   readonly mode: "sso" | "bridge";
 
@@ -226,6 +311,9 @@ export function getPortalProvider(): PortalIdentityProvider {
   const cfg = getConfig();
   if (cfg.portalAuthMode === "mock") {
     return new MockPortalAdapter();
+  }
+  if (cfg.portalAuthMode === "shared") {
+    return new SharedDbPortalAdapter();
   }
   return new HttpPortalAdapter(cfg.portalAuthMode);
 }

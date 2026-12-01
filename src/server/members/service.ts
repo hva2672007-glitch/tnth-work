@@ -10,6 +10,7 @@ import {
   requirePermission,
 } from "@/server/authorization/policy";
 import { getPortalProvider } from "@/server/auth/portal-adapter";
+import { getConfig } from "@/server/config";
 import { writeAudit } from "@/server/audit/service";
 import { createNotification } from "@/server/notifications/service";
 import { AppError } from "@/server/errors";
@@ -886,6 +887,20 @@ export async function createLocalMember(
     );
     if (dup.rows[0]) {
       throw new AppError(409, "USERNAME_EXISTS", `Tên đăng nhập "${normalizedUsername}" đã tồn tại trong hệ thống.`);
+    }
+
+    if (getConfig().portalAuthMode === "shared") {
+      const taken = await tx.query<{ id: string }>(
+        `SELECT id FROM portal_accounts WHERE lower(username) = $1 OR lower(email) = $1 LIMIT 1`,
+        [normalizedUsername],
+      );
+      if (taken.rows[0]) {
+        throw new AppError(
+          409,
+          "USERNAME_EXISTS",
+          `"${normalizedUsername}" đã là tài khoản trên thanhnientruonghoc.io.vn. Hãy cấp quyền cho tài khoản đó thay vì tạo mới.`,
+        );
+      }
     }
 
     // Sinh mã thành viên BBT-XXX an toàn dựa trên mã lớn nhất hiện có

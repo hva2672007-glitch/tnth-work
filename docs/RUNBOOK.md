@@ -7,49 +7,50 @@ Người có quyền vận hành máy chủ cổng thông tin kiểm tra các ch
 - Kết nối PostgreSQL hiện tại và cấu hình `max_connections`
 - DNS & WAF OneShield cho subdomain dự kiến `work.thanhnientruonghoc.io.vn`
 
-## 2. Tạo Database & User riêng (tách biệt hoàn toàn với DB cổng thông tin)
-Chạy bởi quản trị viên PostgreSQL trên instance hiện có:
-```sql
-CREATE ROLE tnth_work LOGIN PASSWORD 'THAY_BANG_MAT_KHAU_MANH';
-CREATE DATABASE tnth_work OWNER tnth_work ENCODING 'UTF8';
-REVOKE ALL ON DATABASE tnth_prod FROM tnth_work;
+## 2. Chuẩn bị database dùng chung với cổng thông tin (chạy một lần)
+`tnth-work` nằm trong **cùng database** với cổng thông tin, ở schema `work`, đăng nhập bằng role `tnth_work`.
+Role này không đọc/ghi được bảng của cổng, chỉ đọc view `work.portal_accounts`.
+Sao lưu trước, rồi chạy bằng superuser (`<db>` là database cổng đang dùng):
+```bash
+docker exec -i tnth-db-1 psql -U postgres -d <db> -v work_password="$WORK_DB_PASSWORD" < deploy/setup-shared-db.sql
 ```
-Không cấp quyền đọc/ghi của `tnth_work` sang database cổng thông tin.
+**Lưu ý khi khôi phục database cổng:** `pg_restore --no-owner --role=... --no-acl` sẽ đổi chủ sở hữu schema `work`
+và mất phân quyền của `tnth_work`. Script khôi phục của cổng phải xử lý schema `work` riêng.
 
-## 3. Tạo kho tệp private & cấu hình môi trường
+## 3. Kho tệp private & cấu hình môi trường
 ```bash
 sudo mkdir -p /srv/tnth-work/uploads
 sudo chown -R 1000:1000 /srv/tnth-work/uploads
 sudo chmod 700 /srv/tnth-work/uploads
 ```
-Tạo `.env.production` (quyền `600`, không commit vào Git) dựa trên `.env.example`:
-- `APP_ENV=production`
-- `DATABASE_URL=postgres://tnth_work:...@127.0.0.1:5432/tnth_work?sslmode=disable`
-- `PORTAL_AUTH_MODE=sso` (hoặc `bridge` theo thỏa thuận với quản trị viên nguồn)
-- `PORTAL_CLIENT_ID`, `PORTAL_CLIENT_SECRET`, `PORTAL_ALLOWED_REDIRECT_URI`
-
-## 4. Migration, Seed tham chiếu & Bootstrap Trưởng Ban (01.01)
-```bash
-npm run db:migrate
-npm run db:seed
-ALLOW_HEAD_BOOTSTRAP=true node scripts/bootstrap-head.mjs <externalAccountId> <username> "<Họ và tên>"
+Tạo `.env.production` (quyền `600`, không commit):
 ```
-Sau khi bootstrap thành công, đảm bảo `ALLOW_HEAD_BOOTSTRAP=false`.
+APP_ENV=production
+APP_URL=https://work.thanhnientruonghoc.io.vn
+PORTAL_AUTH_MODE=shared
+DATABASE_URL=postgres://tnth_work:<mật khẩu>@db:5432/<db>?sslmode=disable
+```
 
-## 5. Triển khai Docker Compose & Caddy
-1. Build & khởi động container `work-web` (không mở 80/443, chỉ bind `127.0.0.1:3001`):
-   ```bash
-   docker compose build && docker compose up -d
-   ```
-2. Kiểm tra health:
-   ```bash
-   curl -fsS http://127.0.0.1:3001/api/v1/health/live
-   curl -fsS http://127.0.0.1:3001/api/v1/health/ready
-   ```
-3. Bổ sung block `https://work.thanhnientruonghoc.io.vn` từ `deploy/Caddyfile.work.example` vào Caddyfile hiện hữu và reload Caddy. **Tuyệt đối không mở `file_server` cho `/srv/tnth-work/uploads`.**
-4. Cài đặt cron job chạy nhắc deadline & nhiệm vụ định kỳ mỗi phút:
+## 4. Build, migration, dữ liệu nền, tài khoản quản trị đầu tiên
+```bash
+docker compose build
+docker compose run --rm work-web node scripts/db-migrate.mjs
+docker compose run --rm work-web node scripts/db-seed.mjs
+docker compose run --rm -e ALLOW_HEAD_BOOTSTRAP=true work-web node scripts/bootstrap-admin.mjs admin.bbt "Quản trị viên"
+```
+Lệnh cuối tạo tài khoản **nội bộ** bậc 01.01 và in mật khẩu tạm một lần. Đăng nhập rồi đổi mật khẩu trong Cài đặt.
+Sau đó vào **Thành viên → Cấp quyền**, tìm tài khoản cổng thông tin theo email và chọn cấp bậc, tổ.
+
+(`scripts/bootstrap-head.mjs` vẫn dùng được nếu muốn đặt Trưởng Ban là một tài khoản cổng thông tin.)
+
+## 5. Khởi động, Caddy, cron
+1. `docker compose up -d` (không mở cổng ra máy chủ; vào qua mạng `tnth_internal`).
+2. Thêm khối trong `deploy/Caddyfile.work.example` vào Caddyfile của cổng thông tin rồi nạp lại Caddy.
+   **Không mở `file_server` cho `/srv/tnth-work/uploads`.**
+3. Kiểm tra: `curl -fsS https://work.thanhnientruonghoc.io.vn/api/v1/health/ready`
+4. Cron nhắc deadline & nhiệm vụ định kỳ:
    ```cron
-   * * * * * docker compose -f /opt/tnth-work/docker-compose.yml exec -T work-web npm run jobs:run >> /var/log/tnth-work-jobs.log 2>&1
+   * * * * * docker compose -f /root/tnth-work/docker-compose.yml exec -T work-web node scripts/jobs.cjs >> /var/log/tnth-work-jobs.log 2>&1
    ```
 
 ## 6. Sao lưu & Khôi phục (Backup / Restore)

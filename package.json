@@ -16,6 +16,7 @@
     "db:seed": "node scripts/db-seed.mjs",
     "db:seed:demo": "node scripts/db-seed.mjs --demo",
     "jobs:run": "node scripts/jobs-run.mjs",
+    "build:jobs": "esbuild scripts/jobs-run-entry.ts --bundle --platform=node --format=cjs --outfile=dist/jobs.cjs --external:pg --external:@electric-sql/pglite",
     "bootstrap:head": "node scripts/bootstrap-head.mjs"
   },
   "dependencies": {
@@ -37,6 +38,7 @@
     "@types/pg": "^8.15.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "tailwindcss": "^4",

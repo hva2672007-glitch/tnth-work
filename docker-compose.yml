@@ -1,6 +1,6 @@
-# Compose độc lập cho Web Phân công Ban Biên tập (tnth-work).
-# KHÔNG mở cổng 80/443 và KHÔNG tạo DB/Caddy thứ hai khi deploy cùng server cổng thông tin.
-# Xem hướng dẫn nối mạng nội bộ với Caddy/Postgres hiện hữu tại docs/RUNBOOK.md.
+# Compose cho Web Phân công Ban Biên tập (tnth-work), chạy cùng máy chủ với cổng thông tin.
+# Không mở cổng ra máy chủ: Caddy của cổng gọi work-web:3001 qua mạng Docker tnth_internal,
+# và web này cũng qua mạng đó để tới PostgreSQL (db:5432). Cổng thông tin phải đang chạy trước.
 name: tnth-work
 
 services:
@@ -18,15 +18,13 @@ services:
     # Kho tệp nội bộ riêng biệt, KHÔNG dùng chung /srv/tnth/uploads và KHÔNG public qua Caddy
     volumes:
       - /srv/tnth-work/uploads:/app/uploads
-    ports:
-      - "127.0.0.1:3001:3001"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     cpus: "0.75"
     mem_limit: 768m
     networks:
-      - work_internal
+      - tnth_internal
 
 networks:
-  work_internal:
-    driver: bridge
+  tnth_internal:
+    external: true

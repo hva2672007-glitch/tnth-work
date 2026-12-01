@@ -1,9 +1,13 @@
-# Mẫu cấu hình virtual host bổ sung vào Caddyfile hiện hữu của server cổng thông tin.
-# LƯU Ý: KHÔNG phục vụ file_server công khai cho /srv/tnth-work/uploads!
-# Mọi tệp nội bộ phải đi qua Next.js route /api/v1/files/:id/download đã kiểm tra quyền.
+# Khối bổ sung vào Caddyfile của cổng thông tin (DNS "work" trỏ thẳng IP máy chủ, không qua OneShield).
+# KHÔNG phục vụ file_server cho /srv/tnth-work/uploads — mọi tệp đi qua /api/v1/files/:id/download.
 
-https://work.thanhnientruonghoc.io.vn {
-	tls internal
+# Chặn đăng nhập qua HTTP không mã hoá
+http://work.{$DOMAIN:localhost} {
+	redir https://work.{$DOMAIN:localhost}{uri} permanent
+}
+
+https://work.{$DOMAIN:localhost} {
+	tls lienhe@thanhnientruonghoc.io.vn
 
 	encode zstd gzip
 
@@ -11,6 +15,7 @@ https://work.thanhnientruonghoc.io.vn {
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
+		Strict-Transport-Security "max-age=31536000"
 		X-Robots-Tag "noindex, nofollow"
 		-Server
 	}
@@ -19,7 +24,7 @@ https://work.thanhnientruonghoc.io.vn {
 		max_size 110MB
 	}
 
-	reverse_proxy 127.0.0.1:3001 {
+	reverse_proxy work-web:3001 {
 		header_up X-Client-Ip {remote_host}
 	}
 

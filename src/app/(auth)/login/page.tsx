@@ -88,7 +88,7 @@ export default function LoginPage() {
       if (err instanceof ApiClientError) {
         setError(err.message);
       } else {
-        setError("Đăng nhập tài khoản nội bộ thất bại.");
+        setError("Đăng nhập thất bại. Vui lòng thử lại.");
       }
     } finally {
       setLocalSubmitting(false);
@@ -171,7 +171,7 @@ export default function LoginPage() {
                   ))}
                 </div>
               </div>
-            ) : (
+            ) : authMode === "shared" ? null : (
               <div className="space-y-4">
                 <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
                   <div className="flex items-center gap-2 font-semibold">
@@ -193,20 +193,22 @@ export default function LoginPage() {
             )}
 
             {/* Khung đăng nhập cho tài khoản nội bộ trực tiếp (CTV / thành viên không còn Đoàn trực thuộc) */}
-            <div className="border-t border-slate-200 pt-5">
+            <div className={authMode === "shared" ? "" : "border-t border-slate-200 pt-5"}>
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
                 <KeyRound className="h-4 w-4 text-indigo-600" />
-                Đăng nhập bằng tài khoản nội bộ
+                {authMode === "shared" ? "Đăng nhập" : "Đăng nhập bằng tài khoản nội bộ"}
               </div>
               <p className="mt-0.5 text-xs text-slate-500">
-                Dành cho thành viên / cộng tác viên không thuộc Đoàn trực thuộc được Trưởng Ban cấp tài khoản nội bộ trực tiếp.
+                {authMode === "shared"
+                  ? "Dùng tên đăng nhập hoặc email và mật khẩu trên thanhnientruonghoc.io.vn, hoặc tài khoản nội bộ được Trưởng Ban cấp. Tài khoản cần được cấp quyền trước khi vào."
+                  : "Dành cho thành viên / cộng tác viên không thuộc Đoàn trực thuộc được Trưởng Ban cấp tài khoản nội bộ trực tiếp."}
               </p>
               <form onSubmit={handleLocalLogin} className="mt-3 grid gap-2.5 sm:grid-cols-3">
                 <input
                   type="text"
                   value={localUsername}
                   onChange={(e) => setLocalUsername(e.target.value)}
-                  placeholder="Tên đăng nhập..."
+                  placeholder={authMode === "shared" ? "Tên đăng nhập hoặc email..." : "Tên đăng nhập..."}
                   autoComplete="username"
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                 />
@@ -223,7 +225,7 @@ export default function LoginPage() {
                   disabled={localSubmitting || !localUsername.trim() || !localPassword}
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
-                  {localSubmitting ? "Đang xác thực..." : "Đăng nhập nội bộ"}
+                  {localSubmitting ? "Đang xác thực..." : authMode === "shared" ? "Đăng nhập" : "Đăng nhập nội bộ"}
                 </button>
               </form>
             </div>

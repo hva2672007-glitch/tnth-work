@@ -31,6 +31,15 @@ Qua kiểm tra trực tiếp mã nguồn nhánh `main` (commit `010d946`):
   3. Chưa có số liệu tài nguyên thực tế (`free -h`, `df -h`, `docker stats`) và kho backup mã hóa ngoài máy chủ.
   4. Chưa có API chính thức cấp quyền `account_permissions` từ xa → luồng `portal_permission_requests` hỗ trợ quy trình duyệt & xác nhận thủ công có bằng chứng và audit làm fallback được ghi rõ.
 
+## 4b. Quyết định 02/12/2026: dùng chung database và tài khoản (thay cho mục 1 và 4 ở trên)
+- `PORTAL_AUTH_MODE=shared`: schema `work` trong cùng database; đăng nhập bằng tên/email và mật khẩu của cổng, đọc qua view chỉ đọc `work.portal_accounts`.
+- Không phải SSO: người dùng đăng nhập riêng ở `work`, cookie vẫn host-only.
+- Có tài khoản cổng chưa đủ: phải được cấp quyền trong `work`. Cấp bậc `work` độc lập với vai trò ở cổng.
+- Khóa/xóa tài khoản ở cổng làm mất phiên `work` trong tối đa 5 phút. Đổi mật khẩu áp dụng cho lần đăng nhập sau, không thu hồi phiên đang mở.
+- Đánh đổi đã chấp nhận: nếu `work` bị xâm nhập thì mã băm mật khẩu của cổng bị lộ.
+- Định dạng mật khẩu của cổng được sao chép ở `src/server/auth/portal-password.ts`; cổng đổi định dạng thì phải sửa theo.
+- `sso`/`bridge` vẫn còn trong mã nhưng chưa dùng được (cổng chưa có API, thiếu route `/api/v1/auth/start`).
+
 ## 5. Các mặc định nghiệp vụ `[MẶC ĐỊNH]` (chưa phải quy chế đã Ban thông qua)
 - Một cấp bậc chính hiệu lực cho mỗi thành viên; tối đa 1 `HEAD` và 1 `ACTING_HEAD` đang hiệu lực (ràng buộc partial unique index ở PostgreSQL).
 - Trưởng và Phó Tổ chuyên môn (`LEADER`, `DEPUTY_LEADER`) có quyền mặc định như nhau trong phạm vi tổ mình lãnh đạo.

@@ -1,7 +1,8 @@
 import path from "node:path";
 
 export type AppEnv = "development" | "test" | "preview" | "production";
-export type PortalAuthMode = "mock" | "sso" | "bridge";
+/** shared: đọc thẳng tài khoản cổng thông tin qua view `portal_accounts` trong cùng database. */
+export type PortalAuthMode = "mock" | "shared" | "sso" | "bridge";
 
 export interface AppConfig {
   appEnv: AppEnv;
@@ -52,7 +53,7 @@ export function getConfig(): AppConfig {
         : "pglite://./.data/pglite");
 
   const portalAuthMode = (process.env.PORTAL_AUTH_MODE ||
-    (appEnv === "production" ? "sso" : "mock")) as PortalAuthMode;
+    (appEnv === "production" ? "shared" : "mock")) as PortalAuthMode;
 
   // Ràng buộc an toàn production theo mục 4.2 & 15.3:
   // Khi APP_ENV=production (hoặc không đặt APP_ENV mà NODE_ENV=production), cấm tuyệt đối mock auth và pglite.
@@ -67,7 +68,11 @@ export function getConfig(): AppConfig {
     if (!process.env.DATABASE_URL) {
       throw new Error("SECURITY_CONFIG_ERROR: Thiếu DATABASE_URL trong môi trường production.");
     }
-    if (!process.env.PORTAL_CLIENT_SECRET || process.env.PORTAL_CLIENT_SECRET === "replace-in-production") {
+    const needsClientSecret = portalAuthMode === "sso" || portalAuthMode === "bridge";
+    if (
+      needsClientSecret &&
+      (!process.env.PORTAL_CLIENT_SECRET || process.env.PORTAL_CLIENT_SECRET === "replace-in-production")
+    ) {
       throw new Error("SECURITY_CONFIG_ERROR: Thiếu PORTAL_CLIENT_SECRET hợp lệ trong môi trường production.");
     }
   }
