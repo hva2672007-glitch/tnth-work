@@ -5,6 +5,7 @@ import { createMission, type CreateTaskInput } from "@/server/missions/workflow"
 import { evaluateAllPendingCouncilItems } from "@/server/governance/service";
 import { DEFAULT_REMINDER_OFFSETS_MINUTES, type CompletionMode, type ImportanceLevel, type UrgencyLevel } from "@/lib/constants";
 import { computeNextOccurrence } from "@/lib/date";
+import { deliverPendingEmails, type MailTransport } from "@/server/notifications/email";
 
 export interface JobRunReport {
   remindersCreated: number;
@@ -13,6 +14,10 @@ export interface JobRunReport {
   recurringMissedMarked: number;
   councilLocked: number;
   councilRedAlerts: number;
+  emailsSent: number;
+  emailsSkipped: number;
+  emailsRetrying: number;
+  emailsFailed: number;
   errors: string[];
 }
 
@@ -21,8 +26,13 @@ export interface JobRunReport {
  * 1. Quét mốc nhắc deadline theo độ khẩn (Hỏa tốc 30/10p, Thượng khẩn 120/30p, Khẩn 360/60p, Thông thường 1440/120p), dedupe tuyệt đối.
  * 2. Quét quá hạn (tối đa 1 thông báo mỗi ngày mỗi assignment, không spam, bỏ qua việc đã hoàn thành/hủy/hoãn).
  * 3. Sinh nhiệm vụ định kỳ (tuần/tháng/năm/ngày) có unique `(schedule_id, occurrence_at)` chống trùng khi restart và catch-up giới hạn.
+ * 4. Hạn lấy ý kiến Hội đồng điều hành.
+ * 5. Gửi email cho các thông báo quan trọng vừa tạo (kể cả từ bước 1–4), theo lô.
  */
-export async function runScheduledJobs(now: Date = new Date()): Promise<JobRunReport> {
+export async function runScheduledJobs(
+  now: Date = new Date(),
+  options?: { mailTransport?: MailTransport | null },
+): Promise<JobRunReport> {
   const report: JobRunReport = {
     remindersCreated: 0,
     overdueAlertsCreated: 0,
@@ -30,6 +40,10 @@ export async function runScheduledJobs(now: Date = new Date()): Promise<JobRunRe
     recurringMissedMarked: 0,
     councilLocked: 0,
     councilRedAlerts: 0,
+    emailsSent: 0,
+    emailsSkipped: 0,
+    emailsRetrying: 0,
+    emailsFailed: 0,
     errors: [],
   };
 
@@ -246,6 +260,18 @@ export async function runScheduledJobs(now: Date = new Date()): Promise<JobRunRe
     report.councilRedAlerts = councilRes.redAlerts;
   } catch (err) {
     report.errors.push(`Hội đồng điều hành: ${err instanceof Error ? err.message : "Lỗi không xác định"}`);
+  }
+
+  // 5: Gửi email (không bao giờ làm hỏng các bước trên; lỗi gửi được tự thử lại ở lượt sau)
+  try {
+    const mail = await deliverPendingEmails(options?.mailTransport);
+    report.emailsSent = mail.sent;
+    report.emailsSkipped = mail.skipped;
+    report.emailsRetrying = mail.retrying;
+    report.emailsFailed = mail.failed;
+    if (mail.lastError) report.errors.push(`Email: ${mail.lastError}`);
+  } catch (err) {
+    report.errors.push(`Email: ${err instanceof Error ? err.message : "Lỗi không xác định"}`);
   }
 
   return report;

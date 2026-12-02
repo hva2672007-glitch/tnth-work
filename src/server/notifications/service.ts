@@ -1,5 +1,30 @@
 import { query, type DbClient } from "@/server/db";
 
+/**
+ * Loại thông báo cần người nhận hành động → gửi thêm email (tác vụ định kỳ gửi theo lô, xem email.ts).
+ * Các thông báo còn lại chỉ hiện trên chuông của web.
+ */
+export const EMAIL_EVENT_TYPES: ReadonlySet<string> = new Set([
+  // Được giao việc
+  "TASK_ASSIGNED",
+  "TASK_AWAITING_DELEGATION",
+  "ASSIGNMENT_TRANSFERRED_IN",
+  // Hạn nộp
+  "DEADLINE_APPROACHING",
+  "DEADLINE_OVERDUE",
+  "DEADLINE_CHANGED",
+  "DEADLINE_EXTENSION_REQUESTED",
+  "DEADLINE_EXTENSION_APPROVED",
+  "DEADLINE_EXTENSION_REJECTED",
+  // Nghiệm thu
+  "PRODUCT_SUBMITTED",
+  "SUBMISSION_REVISION_REQUIRED",
+  // Biểu quyết, Hội đồng điều hành
+  "APPROVAL_REQUESTED",
+  "COUNCIL_ITEM_SUBMITTED",
+  "COUNCIL_RED_ALERT",
+]);
+
 export interface NotificationInput {
   recipientId: string;
   eventType: string;
@@ -14,8 +39,8 @@ export interface NotificationInput {
 
 export async function createNotification(input: NotificationInput, tx?: DbClient): Promise<void> {
   const sql = `
-    INSERT INTO notifications (recipient_id, event_type, target_type, target_id, title, message, link, dedupe_key, payload)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+    INSERT INTO notifications (recipient_id, event_type, target_type, target_id, title, message, link, dedupe_key, payload, email_status)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
     ON CONFLICT (recipient_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
   `;
   const params = [
@@ -28,6 +53,7 @@ export async function createNotification(input: NotificationInput, tx?: DbClient
     input.link ?? "/",
     input.dedupeKey ?? null,
     JSON.stringify(input.payload ?? {}),
+    EMAIL_EVENT_TYPES.has(input.eventType) ? "PENDING" : "NONE",
   ];
   if (tx) {
     await tx.query(sql, params);

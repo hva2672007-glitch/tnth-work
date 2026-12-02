@@ -53,6 +53,18 @@ Sau đó vào **Thành viên → Cấp quyền**, tìm tài khoản cổng thôn
    * * * * * docker compose -f /root/tnth-work/docker-compose.yml exec -T work-web node scripts/jobs.cjs >> /var/log/tnth-work-jobs.log 2>&1
    ```
 
+### Email thông báo
+Thông báo cần hành động (giao việc, sắp đến hạn, quá hạn, đổi hạn, xin dời hạn, nghiệm thu/yêu cầu sửa,
+biểu quyết, Hội đồng điều hành) được gửi thêm qua email bằng SMTP của cổng thông tin. Thêm vào `.env.production`
+các biến `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` (giống `.env.production` của cổng) và `MAIL_FROM`,
+rồi `docker compose up -d` để nạp lại.
+- Tác vụ mỗi phút gửi tối đa 40 thư/lượt; lỗi máy chủ thư tự thử lại (2, 4, 8, 16 phút), quá 5 lần thì `FAILED`.
+- Không gửi khi người nhận đã đọc trên web, bị thu hồi quyền hoặc không có email; thư chờ quá 12 giờ bị bỏ.
+- Email nhận: tài khoản cổng dùng email đăng nhập của cổng; tài khoản nội bộ dùng email trong hồ sơ.
+- Kiểm tra: `docker compose exec -T work-web node scripts/jobs.cjs --verify-email` (chỉ đăng nhập SMTP),
+  `... --test-email <địa chỉ>` (gửi 1 thư thử). Tắt nhanh: `EMAIL_NOTIFICATIONS=off`.
+- Theo dõi: `SELECT email_status, count(*) FROM work.notifications GROUP BY 1;`
+
 ## 6. Sao lưu & Khôi phục (Backup / Restore)
 - Chạy hằng đêm (cùng lúc khóa dọn orphan): `bash scripts/backup.sh`
 - Đồng bộ thư mục `/var/backups/tnth-work` sang kho lưu trữ mã hóa **ngoài máy chủ** (ví dụ `restic` hoặc `rclone` mã hóa).

@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  serverExternalPackages: ["pg", "@electric-sql/pglite", "exceljs"],
+  serverExternalPackages: ["pg", "@electric-sql/pglite", "exceljs", "nodemailer"],
   // exceljs → is-generator-function → generator-function / async-function: Node 22 nạp tệp theo điều kiện
   // "module-sync" (require.mjs) mà bộ dò tệp của Next không chép vào bản standalone → xuất Excel lỗi
   // MODULE_NOT_FOUND. Chép nguyên hai gói nhỏ này kèm route xuất báo cáo.

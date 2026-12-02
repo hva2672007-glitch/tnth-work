@@ -45,6 +45,9 @@ export function receiveMultipartUpload(
     const source = Readable.fromWeb(body as unknown as NodeWebReadableStream<Uint8Array>);
     const fields: Record<string, string> = {};
     const pending: Promise<unknown>[] = [];
+    // Tệp ghi xong không theo thứ tự gửi lên; giữ thứ tự gốc để kết quả trả về đúng thứ tự người dùng chọn
+    const order = new Map<IncomingFile, number>();
+    let fileIndex = 0;
     let totalBytes = 0;
     let failed = false;
 
@@ -88,6 +91,7 @@ export function receiveMultipartUpload(
         fail(err);
         return;
       }
+      const index = fileIndex++;
       const job = receiveToIncoming(
         file,
         { dir, originalName, relativePath, maxBytes: limits.maxFileBytes },
@@ -104,6 +108,7 @@ export function receiveMultipartUpload(
       ).then((entry) => {
         // Lỗi ở tệp khác xảy ra trong lúc tệp này đang ghi: tự xóa tệp tạm này
         if (failed) return discardIncoming([entry]);
+        order.set(entry, index);
         sink.push(entry);
       }, fail);
       pending.push(job);
@@ -116,7 +121,9 @@ export function receiveMultipartUpload(
     source.on("error", fail);
     parser.on("close", () => {
       void Promise.all(pending).then(() => {
-        if (!failed) resolve(fields);
+        if (failed) return;
+        sink.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+        resolve(fields);
       });
     });
 

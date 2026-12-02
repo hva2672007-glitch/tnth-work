@@ -59,3 +59,9 @@ Qua kiểm tra trực tiếp mã nguồn nhánh `main` (commit `010d946`):
 - Nay đọc multipart bằng `busboy` (`src/server/storage/multipart.ts`), ghi thẳng từng khối xuống `<UPLOAD_DIR>/.incoming/*.part` (quyền 600), tính SHA-256 và giữ 4 KB đầu để kiểm tra chữ ký. RAM không tăng theo dung lượng tệp (đo 8 lần nộp 90 MB đồng thời: không đổi).
 - Kiểm tra đuôi ngay khi nhận tên tệp; quá 50 MB/tệp hoặc 100 MB/lần dừng ngay. Mọi tệp được kiểm tra xong mới chuyển vào kho (`rename` cùng phân vùng): một tệp sai thì không lưu tệp nào.
 - Tệp tạm bỏ dở quá 6 giờ (container khởi động lại giữa chừng) được dọn ở lần tải kế tiếp.
+
+## 4e. Quyết định 02/12/2026: gửi thông báo qua email, nâng Next.js 16.4.6
+- Dùng chung SMTP của cổng thông tin (cùng hộp thư, cùng thư viện `nodemailer`). Không gửi trong request: thông báo được đánh dấu `email_status = PENDING` (migration `0005`), tác vụ mỗi phút gửi theo lô và tự thử lại. SMTP lỗi không làm chậm hay hỏng thao tác của người dùng.
+- Chỉ các loại thông báo cần người nhận hành động (`EMAIL_EVENT_TYPES` trong `src/server/notifications/service.ts`) mới gửi email.
+- Giữ chu kỳ cron 1 phút: mỗi lượt tốn ~0,5 giây CPU (~0,2% một lõi). Chu kỳ 1 giờ sẽ làm hỏng mốc nhắc Hỏa tốc (30 và 10 phút trước hạn) và làm email đến muộn tới 59 phút.
+- Nâng `next`/`eslint-config-next` 16.1.6 → 16.4.6 để vá các lỗ hổng critical (npm audit).
