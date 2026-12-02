@@ -53,3 +53,9 @@ Qua kiểm tra trực tiếp mã nguồn nhánh `main` (commit `010d946`):
 - Công thức KPI mặc định: `KPI = 0.6 * CompletionRate + 0.4 * (100 * W_on_time / W_total)` theo phút đánh giá của `effective_submitted_at`; `W_total = 0` trả `N/A`; hỗ trợ cấu hình trọng số mới cho kỳ tương lai.
 - Ngưỡng đồng xác nhận sửa quy chế mặc định 1 người đại diện mỗi nhóm (trừ nâng 01.02 → 01.01 bắt buộc 100% toàn bộ tài khoản Bậc 03 đang giữ chức vụ hiệu lực, không cho hạ ngưỡng).
 - Thời điểm lưu trữ DB bằng UTC (`timestamptz`), hiển thị giao diện và xuất Excel theo `Asia/Ho_Chi_Minh` (`dd/MM/yyyy HH:mm`).
+
+## 4d. Quyết định 02/12/2026: nhận tệp tải lên theo luồng
+- `POST /api/v1/files` không còn dùng `request.formData()` (giữ cả request trong RAM, cộng bản sao `arrayBuffer`). Đo thực tế với container 768 MB: một lần nộp 90 MB tăng ~300 MB RAM, 2 lần nộp đồng thời đã bị OOM-kill.
+- Nay đọc multipart bằng `busboy` (`src/server/storage/multipart.ts`), ghi thẳng từng khối xuống `<UPLOAD_DIR>/.incoming/*.part` (quyền 600), tính SHA-256 và giữ 4 KB đầu để kiểm tra chữ ký. RAM không tăng theo dung lượng tệp (đo 8 lần nộp 90 MB đồng thời: không đổi).
+- Kiểm tra đuôi ngay khi nhận tên tệp; quá 50 MB/tệp hoặc 100 MB/lần dừng ngay. Mọi tệp được kiểm tra xong mới chuyển vào kho (`rename` cùng phân vùng): một tệp sai thì không lưu tệp nào.
+- Tệp tạm bỏ dở quá 6 giờ (container khởi động lại giữa chừng) được dọn ở lần tải kế tiếp.
