@@ -3,16 +3,25 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Save, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, Save, Upload } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
+import { useAuth } from "@/components/app-shell";
 import { RoleBadge, StatusBadge } from "@/components/badges";
+import { MemberTeamsModal, type TeamOptionLite } from "@/components/member-teams-modal";
 import {
   AcademicAchievementsField,
   EducationTimelineField,
   SocialLinksField,
   YouthAchievementsField,
 } from "@/components/profile-structured-fields";
-import { ROLE_LABELS, TEAM_TITLE_LABELS, type ActivityStatus, type MemberRole, type TeamTitle } from "@/lib/constants";
+import {
+  isTeamOptionalForRole,
+  ROLE_LABELS,
+  TEAM_TITLE_LABELS,
+  type ActivityStatus,
+  type MemberRole,
+  type TeamTitle,
+} from "@/lib/constants";
 import { formatVnDateTime } from "@/lib/date";
 import {
   parseAchievementLines,
@@ -63,7 +72,10 @@ interface MemberDetailData {
 
 export default function MemberDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const { capabilities } = useAuth();
   const [data, setData] = useState<MemberDetailData | null>(null);
+  const [allTeams, setAllTeams] = useState<TeamOptionLite[]>([]);
+  const [showTeamsModal, setShowTeamsModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,38 +102,46 @@ export default function MemberDetailPage() {
   const [partyOfficialOn, setPartyOfficialOn] = useState("");
   const [youthUnionPosition, setYouthUnionPosition] = useState("");
 
+  const applyLoadedMember = useCallback((res: MemberDetailData) => {
+    setData(res);
+    if (res.profile) {
+      setFullName(res.profile.fullName);
+      setAvatarFileId(res.profile.avatarFileId);
+      setDob(res.profile.dob);
+      setBirthplace(res.profile.birthplace);
+      setHometown(res.profile.hometown);
+      setEmail(res.profile.email);
+      setPhone(res.profile.phone);
+      setSocialEntries((res.profile.socialLinks ?? []).map(parseSocialRecord));
+      setCurrentOrg(res.profile.currentOrg);
+      setEducationEntries((res.profile.education ?? []).map(parseEducationRecord));
+      setAcademicItems(parseAchievementLines(res.profile.academicAchievements));
+      setYouthItems(parseAchievementLines(res.profile.youthAchievements));
+      setJoinedOn(res.profile.joinedOn);
+      setIsUnionMember(Boolean(res.profile.isUnionMember));
+      setUnionJoinedOn(res.profile.unionJoinedOn ?? "");
+      setIsPartyMember(Boolean(res.profile.isPartyMember));
+      setPartyProbationaryOn(res.profile.partyProbationaryOn ?? "");
+      setPartyOfficialOn(res.profile.partyOfficialOn ?? "");
+      setYouthUnionPosition(res.profile.youthUnionPosition ?? "");
+    }
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      const res = await apiFetch<MemberDetailData>(`/api/v1/members/${id}`);
-      setData(res);
-      if (res.profile) {
-        setFullName(res.profile.fullName);
-        setAvatarFileId(res.profile.avatarFileId);
-        setDob(res.profile.dob);
-        setBirthplace(res.profile.birthplace);
-        setHometown(res.profile.hometown);
-        setEmail(res.profile.email);
-        setPhone(res.profile.phone);
-        setSocialEntries((res.profile.socialLinks ?? []).map(parseSocialRecord));
-        setCurrentOrg(res.profile.currentOrg);
-        setEducationEntries((res.profile.education ?? []).map(parseEducationRecord));
-        setAcademicItems(parseAchievementLines(res.profile.academicAchievements));
-        setYouthItems(parseAchievementLines(res.profile.youthAchievements));
-        setJoinedOn(res.profile.joinedOn);
-        setIsUnionMember(Boolean(res.profile.isUnionMember));
-        setUnionJoinedOn(res.profile.unionJoinedOn ?? "");
-        setIsPartyMember(Boolean(res.profile.isPartyMember));
-        setPartyProbationaryOn(res.profile.partyProbationaryOn ?? "");
-        setPartyOfficialOn(res.profile.partyOfficialOn ?? "");
-        setYouthUnionPosition(res.profile.youthUnionPosition ?? "");
-      }
+      const [res, teamList] = await Promise.all([
+        apiFetch<MemberDetailData>(`/api/v1/members/${id}`),
+        apiFetch<TeamOptionLite[]>("/api/v1/teams").catch(() => []),
+      ]);
+      applyLoadedMember(res);
+      setAllTeams(teamList);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không tải được hồ sơ thành viên.");
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, applyLoadedMember]);
 
   useEffect(() => {
     let active = true;
@@ -163,7 +183,7 @@ export default function MemberDetailPage() {
         .filter((e) => e.fromYear.trim() || e.toYear.trim() || e.place.trim())
         .map(serializeEducationEntry);
 
-      await apiFetch(`/api/v1/members/${id}/profile`, {
+      const updated = await apiFetch<MemberDetailData>(`/api/v1/members/${id}/profile`, {
         method: "PATCH",
         body: JSON.stringify({
           fullName,
@@ -187,8 +207,8 @@ export default function MemberDetailPage() {
           youthUnionPosition,
         }),
       });
+      applyLoadedMember(updated);
       setNotice("Đã lưu cập nhật hồ sơ thành viên.");
-      await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Lưu hồ sơ thất bại.");
     } finally {
@@ -278,13 +298,30 @@ export default function MemberDetailPage() {
         </div>
 
         <div className="space-y-1.5 text-xs">
-          <div className="font-semibold text-slate-700">Tổ chuyên môn:</div>
-          {data.teams.map((t) => (
-            <div key={t.id} className="text-slate-800">
-              {t.isPrimary ? "★ Tổ chính: " : "· Tổ phụ: "}
-              <strong>{t.name}</strong> ({TEAM_TITLE_LABELS[t.title]})
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-semibold text-slate-700">Tổ chuyên môn:</div>
+            {capabilities?.canManageTeams && (
+              <button
+                type="button"
+                onClick={() => setShowTeamsModal(true)}
+                className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+              >
+                <ArrowRightLeft className="h-3 w-3" /> Chuyển tổ / Thêm tổ phụ
+              </button>
+            )}
+          </div>
+          {data.teams.length === 0 ? (
+            <div className={isTeamOptionalForRole(data.role) ? "font-medium text-blue-700" : "text-slate-400"}>
+              {isTeamOptionalForRole(data.role) ? "Cấp Ban (không thuộc tổ chuyên môn)" : "Chưa phân tổ"}
             </div>
-          ))}
+          ) : (
+            data.teams.map((t) => (
+              <div key={t.id} className="text-slate-800">
+                {t.isPrimary ? "★ Tổ chính: " : "· Tổ phụ: "}
+                <strong>{t.name}</strong> ({TEAM_TITLE_LABELS[t.title]})
+              </div>
+            ))
+          )}
           {data.permissions.canChangeStatus && (
             <div className="flex flex-wrap gap-1 pt-2">
               {(["ACTIVE", "ON_LEAVE", "INACTIVE"] as ActivityStatus[]).map((st) => (
@@ -482,6 +519,25 @@ export default function MemberDetailPage() {
           </div>
         </section>
       </div>
+
+      {showTeamsModal && (
+        <MemberTeamsModal
+          member={{
+            id: data.id,
+            memberCode: data.memberCode,
+            displayName: data.displayName,
+            role: data.role,
+            teams: data.teams,
+          }}
+          teams={allTeams}
+          onClose={() => setShowTeamsModal(false)}
+          onSaved={async (msg) => {
+            setNotice(msg);
+            setError(null);
+            await load();
+          }}
+        />
+      )}
     </div>
   );
 }

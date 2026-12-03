@@ -19,7 +19,7 @@ const GrantAccessSchema = z.object({
     "COLLABORATOR",
     "OBSERVER",
   ]),
-  primaryTeamId: z.string().uuid(),
+  primaryTeamId: z.string().uuid().nullable().optional().or(z.literal("")),
   primaryTeamTitle: z.enum(["MEMBER", "LEADER", "DEPUTY_LEADER"]).optional(),
   secondaryTeamIds: z.array(z.string().uuid()).optional(),
 });
@@ -29,7 +29,10 @@ export async function POST(request: NextRequest) {
     assertSameOrigin(request);
     const actor = await requireRequestActor(request, { forceRecheck: true });
     const input = GrantAccessSchema.parse(await request.json());
-    const result = await grantMemberAccess(actor, input);
+    const result = await grantMemberAccess(actor, {
+      ...input,
+      primaryTeamId: input.primaryTeamId ? input.primaryTeamId : null,
+    });
     return okJson(result, 201);
   } catch (err) {
     return errorJson(err);

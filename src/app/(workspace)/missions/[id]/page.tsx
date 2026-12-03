@@ -24,6 +24,7 @@ import {
   Users,
   X,
   XCircle,
+  Zap,
 } from "lucide-react";
 import { apiFetch, randomIdempotencyKey } from "@/lib/api-client";
 import { useAuth } from "@/components/app-shell";
@@ -268,7 +269,13 @@ export default function MissionDetailPage() {
   const [newTaskDeadlineLocal, setNewTaskDeadlineLocal] = useState("");
   const [newTaskAssigneeIds, setNewTaskAssigneeIds] = useState<string[]>([]);
   const [newTaskSubmissionMode, setNewTaskSubmissionMode] = useState<SubmissionMode>("INDIVIDUAL");
+  const [newTaskPredecessorIds, setNewTaskPredecessorIds] = useState<string[]>([]);
   const [addingTask, setAddingTask] = useState(false);
+
+  // Chỉnh sửa chế độ Song song / Liên tiếp trên từng task
+  const [editingDepTaskId, setEditingDepTaskId] = useState<string | null>(null);
+  const [editingDepPredIds, setEditingDepPredIds] = useState<string[]>([]);
+  const [savingDeps, setSavingDeps] = useState(false);
 
   // Form nộp sản phẩm theo task
   const [submitTaskId, setSubmitTaskId] = useState<string | null>(null);
@@ -587,6 +594,7 @@ export default function MissionDetailPage() {
     setNewTaskDeadlineLocal(isoToVnLocalInput(new Date(mission.deadlineCurrent)));
     setNewTaskAssigneeIds([]);
     setNewTaskSubmissionMode("INDIVIDUAL");
+    setNewTaskPredecessorIds([]);
     setShowAddTask(true);
   };
 
@@ -606,6 +614,7 @@ export default function MissionDetailPage() {
           deadline: vnLocalInputToIso(newTaskDeadlineLocal),
           assigneeIds: newTaskAssigneeIds,
           submissionMode: newTaskAssigneeIds.length > 1 ? newTaskSubmissionMode : "INDIVIDUAL",
+          predecessorTaskIds: newTaskPredecessorIds,
         }),
       });
       setShowAddTask(false);
@@ -615,6 +624,29 @@ export default function MissionDetailPage() {
       setError(err instanceof Error ? err.message : "Không thể thêm task mới.");
     } finally {
       setAddingTask(false);
+    }
+  };
+
+  const handleSaveTaskDependencies = async (taskId: string) => {
+    setSavingDeps(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiFetch(`/api/v1/tasks/${taskId}/dependencies`, {
+        method: "PATCH",
+        body: JSON.stringify({ predecessorTaskIds: editingDepPredIds }),
+      });
+      setEditingDepTaskId(null);
+      setNotice(
+        editingDepPredIds.length === 0
+          ? "Đã chuyển task sang chế độ chạy song song."
+          : `Đã cập nhật task chạy liên tiếp sau ${editingDepPredIds.length} task tiền nhiệm.`,
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể cập nhật chế độ chạy của task.");
+    } finally {
+      setSavingDeps(false);
     }
   };
 
@@ -919,7 +951,7 @@ export default function MissionDetailPage() {
           <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-4">
             <div className="text-sm font-bold text-blue-950">Thêm / Tách task mới trong nhiệm vụ {mission.code}</div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="sm:col-span-2">
+              <div className="min-w-0 sm:col-span-2">
                 <label className="mb-1 block text-xs font-medium text-slate-700">Tên task *</label>
                 <input
                   type="text"
@@ -929,40 +961,40 @@ export default function MissionDetailPage() {
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-xs font-medium text-slate-700">Tổ phụ trách *</label>
                 <select
                   value={newTaskTeamId}
                   onChange={(e) => setNewTaskTeamId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                  className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                 >
                   {availableTeamsForNewTask.map((t) => (
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
                 </select>
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-xs font-medium text-slate-700">Trọng số</label>
                 <select
                   value={newTaskWeight}
                   onChange={(e) => setNewTaskWeight(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                  className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                 >
                   {WEIGHT_OPTIONS.map((w) => (
                     <option key={w} value={w}>Trọng số {w}</option>
                   ))}
                 </select>
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-xs font-medium text-slate-700">Deadline (≤ hạn nhiệm vụ)</label>
                 <input
                   type="datetime-local"
                   value={newTaskDeadlineLocal}
                   onChange={(e) => setNewTaskDeadlineLocal(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                  className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div className="min-w-0 sm:col-span-2">
                 <label className="mb-1 block text-xs font-medium text-slate-700">Sản phẩm yêu cầu</label>
                 <input
                   type="text"
@@ -973,12 +1005,12 @@ export default function MissionDetailPage() {
                 />
               </div>
               {newTaskAssigneeIds.length > 1 && (
-                <div>
+                <div className="min-w-0">
                   <label className="mb-1 block text-xs font-medium text-slate-700">Chế độ nộp</label>
                   <select
                     value={newTaskSubmissionMode}
                     onChange={(e) => setNewTaskSubmissionMode(e.target.value as SubmissionMode)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                    className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                   >
                     <option value="INDIVIDUAL">Nộp riêng từng người</option>
                     <option value="SHARED">Nộp chung 1 sản phẩm</option>
@@ -986,6 +1018,56 @@ export default function MissionDetailPage() {
                 </div>
               )}
             </div>
+
+            {mission.tasks.length > 0 && (
+              <div className="rounded-lg border border-slate-200 bg-white p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Chế độ chạy của task mới (Song song / Liên tiếp)
+                  </label>
+                  {newTaskPredecessorIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setNewTaskPredecessorIds([])}
+                      className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                    >
+                      Chuyển về chạy song song
+                    </button>
+                  )}
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Không tích ô nào = <strong>chạy song song</strong>. Tích chọn các task cần xong trước để chạy <strong>liên tiếp</strong>:
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {mission.tasks
+                    .filter((et) => et.status !== "CANCELLED")
+                    .map((et) => {
+                      const checked = newTaskPredecessorIds.includes(et.id);
+                      return (
+                        <label
+                          key={et.id}
+                          className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${
+                            checked
+                              ? "border-amber-300 bg-amber-50 font-medium text-amber-900"
+                              : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setNewTaskPredecessorIds((prev) =>
+                                prev.includes(et.id) ? prev.filter((x) => x !== et.id) : [...prev, et.id],
+                              )
+                            }
+                          />
+                          <span className="truncate">{et.code}: {et.title}</span>
+                        </label>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
@@ -995,10 +1077,11 @@ export default function MissionDetailPage() {
                 {members
                   .filter((m) => (m.teams ?? []).some((tm) => tm.id === newTaskTeamId))
                   .map((m) => (
-                    <label key={m.id} className="flex cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 text-xs hover:bg-slate-50">
-                      <span className="flex items-center gap-2">
+                    <label key={m.id} className="flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 text-xs hover:bg-slate-50">
+                      <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                         <input
                           type="checkbox"
+                          className="shrink-0"
                           checked={newTaskAssigneeIds.includes(m.id)}
                           onChange={() =>
                             setNewTaskAssigneeIds((prev) =>
@@ -1006,7 +1089,7 @@ export default function MissionDetailPage() {
                             )
                           }
                         />
-                        <span className="font-medium text-slate-900">{m.displayName}</span>
+                        <span className="truncate font-medium text-slate-900">{m.displayName}</span>
                       </span>
                       {m.workload && (
                         <WorkloadBadge
@@ -1059,6 +1142,19 @@ export default function MissionDetailPage() {
                     <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{task.ownerTeamName}</span>
                     <StatusBadge status={task.status} kind="task" />
                     <UrgencyBadge urgency={task.urgency} />
+                    {mission.tasks.length > 1 && (
+                      task.dependencies.length > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          <Link2 className="h-3 w-3 shrink-0" />
+                          Liên tiếp ({task.dependencies.map((d) => d.code).join(", ")})
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          <Zap className="h-3 w-3 shrink-0" />
+                          Song song
+                        </span>
+                      )
+                    )}
                     <span className="text-xs text-slate-500">Trọng số: {task.weight}</span>
                   </div>
                   <h3 className="mt-1 text-base font-bold text-slate-900">{task.title}</h3>
@@ -1073,8 +1169,8 @@ export default function MissionDetailPage() {
                     )}
                   </div>
                   {task.isBlocked && (
-                    <div className="mt-2 rounded bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
-                      Đang chờ task tiền nhiệm:{" "}
+                    <div className="mt-2 rounded bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800">
+                      Chạy liên tiếp — Đang chờ hoàn thành task tiền nhiệm:{" "}
                       {task.dependencies
                         .filter((d) => d.status !== "COMPLETED")
                         .map((d) => `${d.code} (${d.title})`)
@@ -1085,6 +1181,22 @@ export default function MissionDetailPage() {
 
                 {/* Nút thao tác cá nhân & điều phối ngay trên task */}
                 <div className="flex flex-wrap gap-2">
+                  {task.canManageTask && isTaskOpen && mission.tasks.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (editingDepTaskId === task.id) {
+                          setEditingDepTaskId(null);
+                        } else {
+                          setEditingDepTaskId(task.id);
+                          setEditingDepPredIds(task.dependencies.map((d) => d.taskId));
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Link2 className="h-3.5 w-3.5" /> Song song / Liên tiếp
+                    </button>
+                  )}
                   {canLeadDelegateOwn && (
                     <button
                       type="button"
@@ -1156,15 +1268,87 @@ export default function MissionDetailPage() {
                   {myAss && ["ACCEPTED", "REVISION_REQUIRED", "SUBMITTED"].includes(myAss.status) && (
                     <button
                       type="button"
+                      disabled={task.isBlocked}
+                      title={task.isBlocked ? "Đang chờ task tiền nhiệm nghiệm thu hoàn thành trước khi nộp" : undefined}
                       onClick={() => setSubmitTaskId(submitTaskId === task.id ? null : task.id)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
                     >
                       <Upload className="h-3.5 w-3.5" />
-                      {myAss.status === "ACCEPTED" ? "Nộp sản phẩm" : "Nộp phiên bản mới"}
+                      {task.isBlocked
+                        ? "Chờ task trước xong"
+                        : myAss.status === "ACCEPTED"
+                          ? "Nộp sản phẩm"
+                          : "Nộp phiên bản mới"}
                     </button>
                   )}
                 </div>
               </div>
+
+              {/* Panel điều chỉnh chế độ Song song / Liên tiếp */}
+              {editingDepTaskId === task.id && task.canManageTask && (
+                <div className="mt-3 space-y-2.5 rounded-lg border border-blue-200 bg-blue-50/50 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-blue-950">
+                      Điều chỉnh chế độ chạy cho {task.code}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingDepPredIds([])}
+                      className="font-semibold text-emerald-700 hover:underline"
+                    >
+                      Đặt chạy song song (bỏ phụ thuộc)
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    Bỏ tích tất cả = chạy <strong>song song</strong>. Tích chọn các task cần xong trước để chạy <strong>liên tiếp</strong>:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {mission.tasks
+                      .filter((other) => other.id !== task.id && other.status !== "CANCELLED")
+                      .map((other) => {
+                        const checked = editingDepPredIds.includes(other.id);
+                        return (
+                          <label
+                            key={other.id}
+                            className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 ${
+                              checked
+                                ? "border-amber-300 bg-amber-50 font-medium text-amber-900"
+                                : "border-slate-200 bg-white text-slate-700"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setEditingDepPredIds((prev) =>
+                                  prev.includes(other.id) ? prev.filter((x) => x !== other.id) : [...prev, other.id],
+                                )
+                              }
+                            />
+                            <span className="truncate">{other.code}: {other.title}</span>
+                          </label>
+                        );
+                      })}
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={savingDeps}
+                      onClick={() => void handleSaveTaskDependencies(task.id)}
+                      className="rounded-md bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      {savingDeps ? "Đang lưu..." : "Lưu chế độ chạy"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingDepTaskId(null)}
+                      className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700"
+                    >
+                      Đóng
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Callout khi task chưa có thành viên thực hiện (đang chờ Tổ trưởng phân công) */}
               {activeAssignments.length === 0 && isTaskOpen && (

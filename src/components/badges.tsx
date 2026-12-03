@@ -191,7 +191,7 @@ export function WorkloadBadge({
     OVERLOADED: overdue && overdue > 0 ? `Có ${overdue} quá hạn` : "Quá tải",
   };
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${styles[level]}`}>
+    <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${styles[level]}`}>
       <span>{labels[level]}</span>
       {typeof activeTotal === "number" && activeTotal > 0 && (
         <span className="opacity-80">({activeTotal} việc)</span>

@@ -274,7 +274,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{ actor, capabilities, authMode, loading, unreadNotifications, refreshAuth, refreshNotifications }}
     >
-      <div className="flex min-h-screen bg-slate-50">
+      <div className="flex min-h-screen overflow-x-clip bg-slate-50">
         {/* Mobile Drawer Backdrop */}
         {mobileOpen && (
           <div
@@ -359,26 +359,26 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
         {/* Main Content */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur lg:px-6">
-            <div className="flex items-center gap-3">
+          <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 backdrop-blur sm:px-4 lg:px-6">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <button
                 type="button"
                 onClick={() => setMobileOpen(true)}
-                className="rounded-md p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+                className="shrink-0 rounded-md p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
                 aria-label="Mở menu"
               >
                 <Menu className="h-5 w-5" />
               </button>
-              <div className="hidden text-sm font-medium text-slate-600 sm:block">
+              <div className="hidden truncate text-sm font-medium text-slate-600 sm:block">
                 Cổng phân công nội bộ · Ban Biên tập Thanh niên Trường học
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex shrink-0 items-center gap-2 sm:gap-3">
               {capabilities?.canCreateMission && (
                 <Link
                   href="/missions/new"
-                  className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 sm:text-sm"
+                  className="whitespace-nowrap rounded-lg bg-blue-600 px-2.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 sm:px-3 sm:text-sm"
                 >
                   + Giao nhiệm vụ
                 </Link>
@@ -398,7 +398,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               {actor.role !== "OBSERVER" && (
                 <Link
                   href={`/members/${actor.memberId}`}
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-700"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-700"
                   title={actor.displayName}
                 >
                   {actor.displayName.split(" ").slice(-1)[0]?.[0] ?? "U"}
@@ -407,7 +407,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 lg:p-6">{children}</main>
+          <main className="mx-auto w-full min-w-0 max-w-[1440px] flex-1 p-3 sm:p-4 lg:p-6">{children}</main>
         </div>
       </div>
     </AuthContext.Provider>

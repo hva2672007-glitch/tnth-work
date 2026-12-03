@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
+  ArrowRightLeft,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -19,7 +20,9 @@ import {
 import { apiFetch } from "@/lib/api-client";
 import { useAuth } from "@/components/app-shell";
 import { RoleBadge, StatusBadge, UrgencyBadge, WorkloadBadge, type WorkloadLevelUi } from "@/components/badges";
+import { MemberTeamsModal } from "@/components/member-teams-modal";
 import {
+  isTeamOptionalForRole,
   ROLE_LABELS,
   TEAM_TITLE_LABELS,
   type ActivityStatus,
@@ -148,6 +151,8 @@ export default function MembersPage() {
   );
   const [grantTeamId, setGrantTeamId] = useState("");
   const [grantTeamTitle, setGrantTeamTitle] = useState<TeamTitle>("MEMBER");
+  const [grantSecondaryTeamIds, setGrantSecondaryTeamIds] = useState<string[]>([]);
+  const [teamModalMember, setTeamModalMember] = useState<MemberRow | null>(null);
 
   // Form tạo tài khoản nội bộ trực tiếp (CTV / thành viên không còn Đoàn trực thuộc)
   const [localDisplayName, setLocalDisplayName] = useState("");
@@ -176,14 +181,16 @@ export default function MembersPage() {
       ]);
       setMembers(m);
       setTeams(t);
-      if (t[0]) setGrantTeamId((prev) => prev || t[0].id);
+      if (t[0] && !isTeamOptionalForRole(grantCollabOnly ? "COLLABORATOR" : grantRole)) {
+        setGrantTeamId((prev) => prev || t[0].id);
+      }
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không tải được danh bạ thành viên.");
     } finally {
       setLoading(false);
     }
-  }, [search, teamFilter, roleFilter]);
+  }, [search, teamFilter, roleFilter, grantCollabOnly, grantRole]);
 
   const loadWorkload = useCallback(async () => {
     if (!isManager) return;
@@ -237,25 +244,76 @@ export default function MembersPage() {
     }
   };
 
+  const handleGrantRoleChange = (nextRole: MemberRole) => {
+    setGrantRole(nextRole);
+    if (isTeamOptionalForRole(nextRole)) {
+      // Bậc 01.01, 01.02, 02.02, 06 mặc định không thuộc tổ chuyên môn nào (có thể chọn nếu muốn)
+      setGrantTeamId("");
+      setGrantTeamTitle("MEMBER");
+      return;
+    }
+    if (nextRole === "DEPUTY_INSPECTOR") {
+      const thamTra = grantableTeams.find((t) => t.code === "THAM_TRA");
+      if (thamTra) {
+        setGrantTeamId(thamTra.id);
+        setGrantSecondaryTeamIds((prev) => prev.filter((id) => id !== thamTra.id));
+      } else if (!grantTeamId && grantableTeams[0]) {
+        setGrantTeamId(grantableTeams[0].id);
+      }
+      setGrantTeamTitle("LEADER");
+      return;
+    }
+    if (nextRole === "TEAM_LEAD") setGrantTeamTitle("LEADER");
+    else if (nextRole === "TEAM_DEPUTY") setGrantTeamTitle("DEPUTY_LEADER");
+    else setGrantTeamTitle("MEMBER");
+
+    if (!grantTeamId && grantableTeams[0]) {
+      setGrantTeamId(grantableTeams[0].id);
+      setGrantSecondaryTeamIds((prev) => prev.filter((id) => id !== grantableTeams[0].id));
+    }
+  };
+
+  const handleGrantTeamChange = (nextTeamId: string) => {
+    setGrantTeamId(nextTeamId);
+    if (nextTeamId) {
+      setGrantSecondaryTeamIds((prev) => prev.filter((id) => id !== nextTeamId));
+    }
+  };
+
+  const toggleGrantSecondaryTeam = (teamId: string) => {
+    setGrantSecondaryTeamIds((prev) =>
+      prev.includes(teamId) ? prev.filter((id) => id !== teamId) : [...prev, teamId],
+    );
+  };
+
   const handleGrant = async () => {
-    if (!selectedExtId || !grantTeamId) return;
+    const effectiveRole: MemberRole = grantCollabOnly ? "COLLABORATOR" : grantRole;
+    const teamOptional = isTeamOptionalForRole(effectiveRole);
+    if (!selectedExtId || (!teamOptional && !grantTeamId)) return;
     setError(null);
     setNotice(null);
     try {
-      const effectiveRole = grantCollabOnly ? "COLLABORATOR" : grantRole;
       const effectiveTitle: TeamTitle =
-        effectiveRole === "TEAM_LEAD" ? "LEADER" : effectiveRole === "TEAM_DEPUTY" ? "DEPUTY_LEADER" : "MEMBER";
+        effectiveRole === "TEAM_LEAD"
+          ? grantTeamTitle
+          : effectiveRole === "DEPUTY_INSPECTOR"
+            ? "LEADER"
+            : effectiveRole === "TEAM_DEPUTY"
+              ? "DEPUTY_LEADER"
+              : "MEMBER";
       await apiFetch("/api/v1/members/access", {
         method: "POST",
         body: JSON.stringify({
           externalAccountId: selectedExtId,
           role: effectiveRole,
-          primaryTeamId: grantTeamId,
+          primaryTeamId: grantTeamId || null,
           primaryTeamTitle: effectiveTitle,
+          secondaryTeamIds: grantSecondaryTeamIds.filter((id) => id !== grantTeamId),
         }),
       });
       setNotice("Đã cấp quyền truy cập Web Phân công cho tài khoản đã chọn.");
       setSelectedExtId("");
+      setGrantSecondaryTeamIds([]);
       setShowGrantPanel(false);
       await loadDirectory();
     } catch (err) {
@@ -288,7 +346,9 @@ export default function MembersPage() {
   };
 
   const handleCreateLocalMember = async () => {
-    if (!localDisplayName.trim() || !localUsername.trim() || !localPassword || !grantTeamId) return;
+    const effectiveRole: MemberRole = grantCollabOnly ? "COLLABORATOR" : grantRole;
+    const teamOptional = isTeamOptionalForRole(effectiveRole);
+    if (!localDisplayName.trim() || !localUsername.trim() || !localPassword || (!teamOptional && !grantTeamId)) return;
     if (!grantCollabOnly && grantRole === "HEAD") {
       setError("Tài khoản nội bộ không cấp được Bậc 01.01 — hãy cấp 01.01 cho tài khoản cổng thông tin.");
       return;
@@ -297,9 +357,14 @@ export default function MembersPage() {
     setError(null);
     setNotice(null);
     try {
-      const effectiveRole = grantCollabOnly ? "COLLABORATOR" : grantRole;
       const effectiveTitle: TeamTitle =
-        effectiveRole === "TEAM_LEAD" ? "LEADER" : effectiveRole === "TEAM_DEPUTY" ? "DEPUTY_LEADER" : "MEMBER";
+        effectiveRole === "TEAM_LEAD"
+          ? grantTeamTitle
+          : effectiveRole === "DEPUTY_INSPECTOR"
+            ? "LEADER"
+            : effectiveRole === "TEAM_DEPUTY"
+              ? "DEPUTY_LEADER"
+              : "MEMBER";
       const created = await apiFetch<{ memberId: string; memberCode: string; username: string; displayName: string }>(
         "/api/v1/members/local",
         {
@@ -311,8 +376,9 @@ export default function MembersPage() {
             email: localEmail.trim() || undefined,
             currentOrg: localOrg.trim() || undefined,
             role: effectiveRole,
-            primaryTeamId: grantTeamId,
+            primaryTeamId: grantTeamId || null,
             primaryTeamTitle: effectiveTitle,
+            secondaryTeamIds: grantSecondaryTeamIds.filter((id) => id !== grantTeamId),
           }),
         },
       );
@@ -327,6 +393,7 @@ export default function MembersPage() {
       setLocalUsername("");
       setLocalPassword("");
       setLocalEmail("");
+      setGrantSecondaryTeamIds([]);
       await loadDirectory();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không thể tạo tài khoản nội bộ.");
@@ -576,15 +643,187 @@ export default function MembersPage() {
                 ))}
               </div>
 
-              {selectedExtId && (
-                <div className="grid gap-3 rounded-lg border border-blue-200 bg-white p-4 sm:grid-cols-4">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Cấp bậc cấp quyền</label>
+              {selectedExtId && (() => {
+                const effRole: MemberRole = grantCollabOnly ? "COLLABORATOR" : grantRole;
+                const teamOptional = isTeamOptionalForRole(effRole);
+                const secOptions = grantableTeams.filter((t) => t.id !== grantTeamId);
+                return (
+                  <div className="space-y-3 rounded-lg border border-blue-200 bg-white p-4">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="min-w-0">
+                        <label className="mb-1 block text-xs font-semibold text-slate-700">Cấp bậc cấp quyền</label>
+                        <select
+                          value={effRole}
+                          disabled={grantCollabOnly}
+                          onChange={(e) => handleGrantRoleChange(e.target.value as MemberRole)}
+                          className="w-full max-w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs disabled:bg-slate-100"
+                        >
+                          <option value="COLLABORATOR">{ROLE_LABELS.COLLABORATOR.full}</option>
+                          {!grantCollabOnly && (
+                            <>
+                              <option value="MEMBER">{ROLE_LABELS.MEMBER.full}</option>
+                              <option value="TEAM_DEPUTY">{ROLE_LABELS.TEAM_DEPUTY.full}</option>
+                              <option value="TEAM_LEAD">{ROLE_LABELS.TEAM_LEAD.full}</option>
+                              <option value="DEPUTY">{ROLE_LABELS.DEPUTY.full}</option>
+                              <option value="DEPUTY_INSPECTOR">{ROLE_LABELS.DEPUTY_INSPECTOR.full}</option>
+                              <option value="ACTING_HEAD">{ROLE_LABELS.ACTING_HEAD.full}</option>
+                              <option value="HEAD">{ROLE_LABELS.HEAD.full}</option>
+                              <option value="OBSERVER">{ROLE_LABELS.OBSERVER.full}</option>
+                            </>
+                          )}
+                        </select>
+                      </div>
+                      <div className="min-w-0">
+                        <label className="mb-1 block text-xs font-semibold text-slate-700">
+                          Tổ chuyên môn chính {teamOptional ? "(tuỳ chọn)" : "*"}
+                        </label>
+                        <select
+                          value={grantTeamId}
+                          onChange={(e) => handleGrantTeamChange(e.target.value)}
+                          className="w-full max-w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                        >
+                          {teamOptional && <option value="">Không thuộc tổ (Cấp Ban / Ngoại lệ)</option>}
+                          {grantableTeams.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {effRole === "TEAM_LEAD" && (
+                        <div className="min-w-0">
+                          <label className="mb-1 block text-xs font-semibold text-slate-700">Chức danh tại tổ</label>
+                          <select
+                            value={grantTeamTitle}
+                            onChange={(e) => setGrantTeamTitle(e.target.value as TeamTitle)}
+                            className="w-full max-w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                          >
+                            <option value="LEADER">Trưởng Tổ</option>
+                            <option value="DEPUTY_LEADER">Phó Tổ</option>
+                          </select>
+                        </div>
+                      )}
+                      <div className="flex items-end">
+                        <button
+                          type="button"
+                          disabled={!teamOptional && !grantTeamId}
+                          onClick={() => void handleGrant()}
+                          className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          Xác nhận cấp quyền
+                        </button>
+                      </div>
+                    </div>
+                    {!grantCollabOnly && secOptions.length > 0 && (
+                      <div className="border-t border-slate-100 pt-2.5">
+                        <div className="mb-1.5 text-[11px] font-semibold text-slate-600">
+                          Tổ phụ / kiêm nhiệm (tuỳ chọn, có thể chọn nhiều):
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {secOptions.map((t) => (
+                            <label
+                              key={t.id}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700 hover:bg-blue-50"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={grantSecondaryTeamIds.includes(t.id)}
+                                onChange={() => toggleGrantSecondaryTeam(t.id)}
+                              />
+                              {t.name}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </>
+          ) : (() => {
+            const effRole: MemberRole = grantCollabOnly ? "COLLABORATOR" : grantRole;
+            const teamOptional = isTeamOptionalForRole(effRole);
+            const secOptions = grantableTeams.filter((t) => t.id !== grantTeamId);
+            return (
+              <div className="space-y-3 rounded-lg border border-indigo-200 bg-white p-4">
+                <div className="rounded-lg border border-indigo-100 bg-indigo-50/70 px-3 py-2 text-xs text-indigo-900">
+                  Dành cho <strong>cộng tác viên / cựu thành viên / anh chị chuyên môn không còn Đoàn trực thuộc</strong> (VD tổ VietGENIUS, tổ 35...) không tự đăng ký được trên cổng thông tin. Tài khoản đăng nhập trực tiếp vào Web Phân công bằng mục <em>Tài khoản nội bộ</em>.
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Họ và tên *</label>
+                    <input
+                      type="text"
+                      value={localDisplayName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setLocalDisplayName(val);
+                        if (!localUsername) {
+                          const sug = suggestUsernameFromName(val);
+                          if (sug) setLocalUsername(sug);
+                        }
+                      }}
+                      placeholder="VD: Nguyễn Trung Việt"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Tên đăng nhập (4–40 ký tự) *</label>
+                    <input
+                      type="text"
+                      value={localUsername}
+                      onChange={(e) => setLocalUsername(e.target.value.toLowerCase())}
+                      placeholder="VD: trungviet.vg"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Mật khẩu tạm (≥ 8 ký tự) *</label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={localPassword}
+                        onChange={(e) => setLocalPassword(e.target.value)}
+                        placeholder="Nhập hoặc tạo ngẫu nhiên"
+                        className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={generateRandomPassword}
+                        title="Tạo mật khẩu ngẫu nhiên"
+                        className="shrink-0 rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-slate-700 hover:bg-slate-100"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Email liên hệ (tuỳ chọn)</label>
+                    <input
+                      type="email"
+                      value={localEmail}
+                      onChange={(e) => setLocalEmail(e.target.value)}
+                      placeholder="email@domain.com"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Đơn vị / Ghi chú công tác</label>
+                    <input
+                      type="text"
+                      value={localOrg}
+                      onChange={(e) => setLocalOrg(e.target.value)}
+                      placeholder="VD: Cộng tác viên chuyên môn Tổ 35"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Cấp bậc</label>
                     <select
-                      value={grantCollabOnly ? "COLLABORATOR" : grantRole}
+                      value={effRole}
                       disabled={grantCollabOnly}
-                      onChange={(e) => setGrantRole(e.target.value as MemberRole)}
-                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs disabled:bg-slate-100"
+                      onChange={(e) => handleGrantRoleChange(e.target.value as MemberRole)}
+                      className="w-full max-w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs disabled:bg-slate-100"
                     >
                       <option value="COLLABORATOR">{ROLE_LABELS.COLLABORATOR.full}</option>
                       {!grantCollabOnly && (
@@ -595,19 +834,21 @@ export default function MembersPage() {
                           <option value="DEPUTY">{ROLE_LABELS.DEPUTY.full}</option>
                           <option value="DEPUTY_INSPECTOR">{ROLE_LABELS.DEPUTY_INSPECTOR.full}</option>
                           <option value="ACTING_HEAD">{ROLE_LABELS.ACTING_HEAD.full}</option>
-                          <option value="HEAD">{ROLE_LABELS.HEAD.full}</option>
                           <option value="OBSERVER">{ROLE_LABELS.OBSERVER.full}</option>
                         </>
                       )}
                     </select>
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Tổ chuyên môn chính</label>
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Tổ chuyên môn chính {teamOptional ? "(tuỳ chọn)" : "*"}
+                    </label>
                     <select
                       value={grantTeamId}
-                      onChange={(e) => setGrantTeamId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      onChange={(e) => handleGrantTeamChange(e.target.value)}
+                      className="w-full max-w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                     >
+                      {teamOptional && <option value="">Không thuộc tổ (Cấp Ban / Ngoại lệ)</option>}
                       {grantableTeams.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name}
@@ -615,167 +856,62 @@ export default function MembersPage() {
                       ))}
                     </select>
                   </div>
-                  {grantRole === "TEAM_LEAD" && (
-                    <div>
+                  {effRole === "TEAM_LEAD" && (
+                    <div className="min-w-0">
                       <label className="mb-1 block text-xs font-semibold text-slate-700">Chức danh tại tổ</label>
                       <select
                         value={grantTeamTitle}
                         onChange={(e) => setGrantTeamTitle(e.target.value as TeamTitle)}
-                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                        className="w-full max-w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                       >
                         <option value="LEADER">Trưởng Tổ</option>
                         <option value="DEPUTY_LEADER">Phó Tổ</option>
                       </select>
                     </div>
                   )}
-                  <div className="flex items-end">
-                    <button
-                      type="button"
-                      onClick={() => void handleGrant()}
-                      className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-                    >
-                      Xác nhận cấp quyền
-                    </button>
-                  </div>
                 </div>
-              )}
-            </>
-          ) : (
-            <div className="space-y-3 rounded-lg border border-indigo-200 bg-white p-4">
-              <div className="rounded-lg border border-indigo-100 bg-indigo-50/70 px-3 py-2 text-xs text-indigo-900">
-                Dành cho <strong>cộng tác viên / cựu thành viên / anh chị chuyên môn không còn Đoàn trực thuộc</strong> (VD tổ VietGENIUS, tổ 35...) không tự đăng ký được trên cổng thông tin. Tài khoản đăng nhập trực tiếp vào Web Phân công bằng mục <em>Tài khoản nội bộ</em>.
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Họ và tên *</label>
-                  <input
-                    type="text"
-                    value={localDisplayName}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setLocalDisplayName(val);
-                      if (!localUsername) {
-                        const sug = suggestUsernameFromName(val);
-                        if (sug) setLocalUsername(sug);
-                      }
-                    }}
-                    placeholder="VD: Nguyễn Trung Việt"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Tên đăng nhập (4–40 ký tự) *</label>
-                  <input
-                    type="text"
-                    value={localUsername}
-                    onChange={(e) => setLocalUsername(e.target.value.toLowerCase())}
-                    placeholder="VD: trungviet.vg"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Mật khẩu tạm (≥ 8 ký tự) *</label>
-                  <div className="flex gap-1.5">
-                    <input
-                      type="text"
-                      value={localPassword}
-                      onChange={(e) => setLocalPassword(e.target.value)}
-                      placeholder="Nhập hoặc tạo ngẫu nhiên"
-                      className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={generateRandomPassword}
-                      title="Tạo mật khẩu ngẫu nhiên"
-                      className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 text-slate-700 hover:bg-slate-100"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Email liên hệ (tuỳ chọn)</label>
-                  <input
-                    type="email"
-                    value={localEmail}
-                    onChange={(e) => setLocalEmail(e.target.value)}
-                    placeholder="email@domain.com"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Đơn vị / Ghi chú công tác</label>
-                  <input
-                    type="text"
-                    value={localOrg}
-                    onChange={(e) => setLocalOrg(e.target.value)}
-                    placeholder="VD: Cộng tác viên chuyên môn Tổ 35"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Cấp bậc</label>
-                  <select
-                    value={grantCollabOnly ? "COLLABORATOR" : grantRole}
-                    disabled={grantCollabOnly}
-                    onChange={(e) => setGrantRole(e.target.value as MemberRole)}
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs disabled:bg-slate-100"
-                  >
-                    <option value="COLLABORATOR">{ROLE_LABELS.COLLABORATOR.full}</option>
-                    {!grantCollabOnly && (
-                      <>
-                        <option value="MEMBER">{ROLE_LABELS.MEMBER.full}</option>
-                        <option value="TEAM_DEPUTY">{ROLE_LABELS.TEAM_DEPUTY.full}</option>
-                        <option value="TEAM_LEAD">{ROLE_LABELS.TEAM_LEAD.full}</option>
-                        <option value="DEPUTY">{ROLE_LABELS.DEPUTY.full}</option>
-                        <option value="DEPUTY_INSPECTOR">{ROLE_LABELS.DEPUTY_INSPECTOR.full}</option>
-                        <option value="ACTING_HEAD">{ROLE_LABELS.ACTING_HEAD.full}</option>
-                        <option value="OBSERVER">{ROLE_LABELS.OBSERVER.full}</option>
-                      </>
-                    )}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Tổ chuyên môn chính</label>
-                  <select
-                    value={grantTeamId}
-                    onChange={(e) => setGrantTeamId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                  >
-                    {grantableTeams.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {grantRole === "TEAM_LEAD" && (
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Chức danh tại tổ</label>
-                    <select
-                      value={grantTeamTitle}
-                      onChange={(e) => setGrantTeamTitle(e.target.value as TeamTitle)}
-                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                    >
-                      <option value="LEADER">Trưởng Tổ</option>
-                      <option value="DEPUTY_LEADER">Phó Tổ</option>
-                    </select>
+                {!grantCollabOnly && secOptions.length > 0 && (
+                  <div className="border-t border-slate-100 pt-2.5">
+                    <div className="mb-1.5 text-[11px] font-semibold text-slate-600">
+                      Tổ phụ / kiêm nhiệm (tuỳ chọn, có thể chọn nhiều):
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {secOptions.map((t) => (
+                        <label
+                          key={t.id}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700 hover:bg-indigo-50"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={grantSecondaryTeamIds.includes(t.id)}
+                            onChange={() => toggleGrantSecondaryTeam(t.id)}
+                          />
+                          {t.name}
+                        </label>
+                      ))}
+                    </div>
                   </div>
                 )}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={
+                      localSubmitting ||
+                      !localDisplayName.trim() ||
+                      localUsername.trim().length < 4 ||
+                      localPassword.length < 8 ||
+                      (!teamOptional && !grantTeamId)
+                    }
+                    onClick={() => void handleCreateLocalMember()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    {localSubmitting ? "Đang tạo..." : "Tạo tài khoản nội bộ"}
+                  </button>
+                </div>
               </div>
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  disabled={localSubmitting || !localDisplayName.trim() || localUsername.trim().length < 4 || localPassword.length < 8}
-                  onClick={() => void handleCreateLocalMember()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  {localSubmitting ? "Đang tạo..." : "Tạo tài khoản nội bộ"}
-                </button>
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </section>
       )}
 
@@ -881,6 +1017,8 @@ export default function MembersPage() {
                             <div className="font-medium text-slate-900">
                               ★ {m.primaryTeam.name} ({TEAM_TITLE_LABELS[m.primaryTeam.title]})
                             </div>
+                          ) : isTeamOptionalForRole(m.role) ? (
+                            <span className="font-medium text-blue-700">Cấp Ban (không thuộc tổ)</span>
                           ) : (
                             <span className="text-slate-400">Chưa phân tổ</span>
                           )}
@@ -888,7 +1026,7 @@ export default function MembersPage() {
                             .filter((t) => !t.isPrimary)
                             .map((sec) => (
                               <div key={sec.id} className="text-slate-500">
-                                · Tổ phụ: {sec.name}
+                                · Tổ phụ: {sec.name} ({TEAM_TITLE_LABELS[sec.title]})
                               </div>
                             ))}
                         </td>
@@ -906,6 +1044,15 @@ export default function MembersPage() {
                               </Link>
                             ) : (
                               <span className="text-xs text-slate-400">Hạn chế xem</span>
+                            )}
+                            {capabilities?.canManageTeams && (
+                              <button
+                                type="button"
+                                onClick={() => setTeamModalMember(m)}
+                                className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                              >
+                                <ArrowRightLeft className="h-3 w-3" /> Phân tổ
+                              </button>
                             )}
                             {capabilities?.canGrantAccess && m.provider === "local" && (
                               <button
@@ -1153,6 +1300,19 @@ export default function MembersPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {teamModalMember && (
+        <MemberTeamsModal
+          member={teamModalMember}
+          teams={teams}
+          onClose={() => setTeamModalMember(null)}
+          onSaved={async (msg) => {
+            setNotice(msg);
+            setError(null);
+            await loadDirectory();
+          }}
+        />
       )}
     </div>
   );

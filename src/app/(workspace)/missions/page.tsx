@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { FileSpreadsheet, Plus, Search } from "lucide-react";
+import { FileSpreadsheet, FolderPlus, Plus, Search } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { useAuth } from "@/components/app-shell";
 import { ConfidentialityBadge, ImportanceBadge, StatusBadge, UrgencyBadge } from "@/components/badges";
@@ -50,6 +50,36 @@ function MissionsContent() {
   const [overdueOnly, setOverdueOnly] = useState(searchParams.get("overdueOnly") === "true");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [showAddGroup, setShowAddGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [creatingGroup, setCreatingGroup] = useState(false);
+
+  const handleCreateGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newGroupName.trim();
+    if (trimmed.length < 2) {
+      setError("Tên khối nhiệm vụ tối thiểu 2 ký tự.");
+      return;
+    }
+    setCreatingGroup(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await apiFetch<{ id: string; code: string; name: string }>("/api/v1/groups", {
+        method: "POST",
+        body: JSON.stringify({ name: trimmed }),
+      });
+      setGroups((prev) => [...prev, { id: created.id, name: created.name }]);
+      setNewGroupName("");
+      setShowAddGroup(false);
+      setNotice(`Đã thêm khối nhiệm vụ "${created.name}" (${created.code}).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể thêm khối nhiệm vụ.");
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -117,6 +147,16 @@ function MissionsContent() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {capabilities?.canManageGroups && (
+            <button
+              type="button"
+              onClick={() => setShowAddGroup((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100"
+            >
+              <FolderPlus className="h-4 w-4" />
+              Thêm khối nhiệm vụ
+            </button>
+          )}
           {!isObserver && (
             <a
               href={`/api/v1/reports/export?${exportQs.toString()}`}
@@ -137,6 +177,40 @@ function MissionsContent() {
           )}
         </div>
       </div>
+
+      {showAddGroup && capabilities?.canManageGroups && (
+        <form
+          onSubmit={(e) => void handleCreateGroup(e)}
+          className="flex flex-col gap-2 rounded-xl border border-blue-200 bg-blue-50/50 p-4 sm:flex-row sm:items-center"
+        >
+          <input
+            type="text"
+            value={newGroupName}
+            onChange={(e) => setNewGroupName(e.target.value)}
+            placeholder="Nhập tên khối nhiệm vụ mới (vd: Truyền thông Tháng Thanh niên, Sự kiện tháng 12...)"
+            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+          />
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={creatingGroup || newGroupName.trim().length < 2}
+              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4" />
+              {creatingGroup ? "Đang lưu..." : "Lưu khối"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAddGroup(false)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+            >
+              Đóng
+            </button>
+          </div>
+        </form>
+      )}
+
+      {notice && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">{notice}</div>}
 
       {/* Bộ lọc */}
       <div className="grid gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 sm:grid-cols-2 lg:grid-cols-6">

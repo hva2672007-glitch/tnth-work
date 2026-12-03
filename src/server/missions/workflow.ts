@@ -118,8 +118,8 @@ async function generateMissionCode(tx: DbClient): Promise<string> {
 
 /** Tính lại trạng thái tổng hợp của task từ các assignments (mục 7.5) */
 export async function recomputeTaskStatus(taskId: string, tx: DbClient): Promise<TaskStatus> {
-  const taskRes = await tx.query<{ status: TaskStatus; mission_id: string }>(
-    `SELECT status, mission_id FROM tasks WHERE id = $1`,
+  const taskRes = await tx.query<{ status: TaskStatus; mission_id: string; code: string; title: string }>(
+    `SELECT status, mission_id, code, title FROM tasks WHERE id = $1`,
     [taskId],
   );
   const task = taskRes.rows[0];
@@ -157,6 +157,84 @@ export async function recomputeTaskStatus(taskId: string, tx: DbClient): Promise
      WHERE id = $2`,
     [nextStatus, taskId],
   );
+
+  // Nếu task vừa chuyển sang COMPLETED: mở khóa & báo cho các task chạy liên tiếp phía sau
+  if (nextStatus === "COMPLETED" && task.status !== "COMPLETED") {
+    const successors = await tx.query<{
+      id: string;
+      code: string;
+      title: string;
+      owner_team_id: string;
+    }>(
+      `SELECT t.id, t.code, t.title, t.owner_team_id
+       FROM task_dependencies td
+       JOIN tasks t ON t.id = td.task_id
+       WHERE td.predecessor_task_id = $1
+         AND t.status NOT IN ('DRAFT', 'CANCELLED', 'COMPLETED')`,
+      [taskId],
+    );
+
+    for (const succ of successors.rows) {
+      const stillBlocked = await tx.query<{ predecessor_task_id: string }>(
+        `SELECT td.predecessor_task_id
+         FROM task_dependencies td
+         JOIN tasks pt ON pt.id = td.predecessor_task_id
+         WHERE td.task_id = $1
+           AND pt.status NOT IN ('COMPLETED', 'CANCELLED')
+         LIMIT 1`,
+        [succ.id],
+      );
+      if (stillBlocked.rows.length > 0) continue;
+
+      const succAssignees = await tx.query<{ member_id: string }>(
+        `SELECT member_id FROM task_assignments
+         WHERE task_id = $1 AND status IN ('PENDING', 'ACCEPTED', 'REVISION_REQUIRED')`,
+        [succ.id],
+      );
+      if (succAssignees.rows.length > 0) {
+        for (const a of succAssignees.rows) {
+          await createNotification(
+            {
+              recipientId: a.member_id,
+              eventType: "TASK_UNBLOCKED",
+              targetType: "MISSION",
+              targetId: task.mission_id,
+              title: `Đã đến lượt thực hiện task ${succ.code}`,
+              message: `Task tiền nhiệm ${task.code} ("${task.title}") đã nghiệm thu hoàn thành. Bạn có thể triển khai và nộp sản phẩm cho task "${succ.title}".`,
+              link: `/missions/${task.mission_id}`,
+              dedupeKey: `unblocked:${succ.id}:${a.member_id}:${taskId}`,
+            },
+            tx,
+          );
+        }
+      } else {
+        const leads = await tx.query<{ member_id: string }>(
+          `SELECT tm.member_id FROM team_memberships tm
+           JOIN members m ON m.id = tm.member_id
+           WHERE tm.team_id = $1 AND tm.effective_to IS NULL
+             AND tm.team_title IN ('LEADER', 'DEPUTY_LEADER')
+             AND m.access_enabled = true AND m.activity_status = 'ACTIVE'`,
+          [succ.owner_team_id],
+        );
+        for (const lead of leads.rows) {
+          await createNotification(
+            {
+              recipientId: lead.member_id,
+              eventType: "TASK_UNBLOCKED",
+              targetType: "MISSION",
+              targetId: task.mission_id,
+              title: `Đã mở khóa task ${succ.code} cho tổ triển khai`,
+              message: `Task tiền nhiệm ${task.code} ("${task.title}") đã hoàn thành. Vui lòng triển khai / phân công task "${succ.title}".`,
+              link: `/missions/${task.mission_id}`,
+              dedupeKey: `unblocked_lead:${succ.id}:${lead.member_id}:${taskId}`,
+            },
+            tx,
+          );
+        }
+      }
+    }
+  }
+
   await recomputeMissionStatus(task.mission_id, tx);
   return nextStatus;
 }
@@ -455,8 +533,8 @@ export async function createMission(actor: AuthActor, input: CreateMissionInput,
 
     // Tạo các task
     const tempKeyToTaskId = new Map<string, string>();
-    const notifyAssignees: { memberId: string; taskTitle: string }[] = [];
-    const notifyTeamLeadsForDelegation: { teamId: string; taskTitle: string }[] = [];
+    const notifyAssignees: { memberId: string; taskTitle: string; hasPredecessors: boolean }[] = [];
+    const notifyTeamLeadsForDelegation: { teamId: string; taskTitle: string; hasPredecessors: boolean }[] = [];
 
     for (let i = 0; i < tasksInput.length; i++) {
       const t = tasksInput[i];
@@ -547,12 +625,20 @@ export async function createMission(actor: AuthActor, input: CreateMissionInput,
             [taskId, memberId, actor.memberId, taskDeadline.toISOString(), Math.max(0.01, w)],
           );
           if (!input.saveAsDraft) {
-            notifyAssignees.push({ memberId, taskTitle: t.title.trim() });
+            notifyAssignees.push({
+              memberId,
+              taskTitle: t.title.trim(),
+              hasPredecessors: Boolean(t.predecessorTempKeys && t.predecessorTempKeys.length > 0),
+            });
           }
         }
       } else if (!input.saveAsDraft) {
         // Không chỉ định người thực hiện trực tiếp → giao về Tổ trưởng / Phó tổ điều phối phân công xuống thành viên
-        notifyTeamLeadsForDelegation.push({ teamId: t.ownerTeamId, taskTitle: t.title.trim() });
+        notifyTeamLeadsForDelegation.push({
+          teamId: t.ownerTeamId,
+          taskTitle: t.title.trim(),
+          hasPredecessors: Boolean(t.predecessorTempKeys && t.predecessorTempKeys.length > 0),
+        });
       }
     }
 
@@ -618,8 +704,12 @@ export async function createMission(actor: AuthActor, input: CreateMissionInput,
             eventType: "TASK_ASSIGNED",
             targetType: "MISSION",
             targetId: missionId,
-            title: `Bạn được giao việc mới: ${code}`,
-            message: `${actor.displayName} đã giao task "${item.taskTitle}" trong nhiệm vụ "${input.title.trim()}".`,
+            title: item.hasPredecessors
+              ? `Bạn được giao task nối tiếp: ${code}`
+              : `Bạn được giao việc mới: ${code}`,
+            message: item.hasPredecessors
+              ? `${actor.displayName} đã giao task "${item.taskTitle}" trong nhiệm vụ "${input.title.trim()}" (chạy liên tiếp sau task tiền nhiệm — hệ thống sẽ báo khi đến lượt nộp).`
+              : `${actor.displayName} đã giao task "${item.taskTitle}" trong nhiệm vụ "${input.title.trim()}".`,
             link: `/missions/${missionId}`,
             dedupeKey: `assign:${missionId}:${item.memberId}:${item.taskTitle}`,
           },
@@ -2368,6 +2458,7 @@ export async function addTaskToMission(
     submissionMode?: SubmissionMode;
     weight?: number;
     deadline: string;
+    predecessorTaskIds?: string[];
   },
   requestId?: string,
 ) {
@@ -2519,6 +2610,23 @@ export async function addTaskToMission(
 
     for (const supId of [...new Set(input.supervisorIds ?? [])]) {
       await tx.query(`INSERT INTO task_supervisors (task_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [taskId, supId]);
+    }
+
+    const predIds = [...new Set((input.predecessorTaskIds ?? []).filter((pid) => pid && pid !== taskId))];
+    if (predIds.length > 0) {
+      const validPreds = await tx.query<{ id: string }>(
+        `SELECT id FROM tasks WHERE mission_id = $1 AND id = ANY($2::uuid[])`,
+        [missionId, predIds],
+      );
+      if (validPreds.rows.length !== predIds.length) {
+        throw new AppError(400, "INVALID_PREDECESSOR", "Một số task tiền nhiệm không thuộc cùng nhiệm vụ.");
+      }
+      for (const pid of predIds) {
+        await tx.query(
+          `INSERT INTO task_dependencies (task_id, predecessor_task_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [taskId, pid],
+        );
+      }
     }
 
     if (assignees.length > 0) {
@@ -3268,4 +3376,117 @@ export async function getMyWork(actor: AuthActor) {
       createdAt: new Date(e.created_at).toISOString(),
     })),
   };
+}
+
+/**
+ * Cập nhật phụ thuộc chạy song song / liên tiếp cho 1 task trong nhiệm vụ.
+ * predecessorTaskIds = [] => chạy song song; có phần tử => chạy liên tiếp sau các task đó.
+ */
+export async function updateTaskDependencies(
+  actor: AuthActor,
+  taskId: string,
+  predecessorTaskIds: string[],
+  requestId?: string,
+) {
+  return withTransaction(async (tx) => {
+    const tRes = await tx.query<{
+      id: string;
+      code: string;
+      title: string;
+      status: TaskStatus;
+      mission_id: string;
+      owner_team_id: string;
+      owner_id: string;
+      mission_creator_id: string;
+      mission_owner_id: string;
+      mission_status: MissionStatus;
+    }>(
+      `SELECT t.id, t.code, t.title, t.status, t.mission_id, t.owner_team_id, t.owner_id,
+              m.creator_id AS mission_creator_id, m.owner_id AS mission_owner_id, m.status AS mission_status
+       FROM tasks t
+       JOIN missions m ON m.id = t.mission_id
+       WHERE t.id = $1`,
+      [taskId],
+    );
+    const task = tRes.rows[0];
+    if (!task) throw new AppError(404, "TASK_NOT_FOUND", "Không tìm thấy task.");
+    if (["COMPLETED", "CANCELLED"].includes(task.status) || ["COMPLETED", "CANCELLED"].includes(task.mission_status)) {
+      throw new AppError(409, "INVALID_STATE", "Không thể đổi chế độ song song / liên tiếp cho task đã hoàn thành hoặc đã hủy.");
+    }
+
+    const canManage =
+      isBoardLeadership(actor.role) ||
+      (isTeamLeadership(actor.role) &&
+        (actor.leadTeamIds.includes(task.owner_team_id) ||
+          task.owner_id === actor.memberId ||
+          task.mission_creator_id === actor.memberId ||
+          task.mission_owner_id === actor.memberId));
+    if (!canManage) {
+      throw new AppError(403, "FORBIDDEN", "Bạn không có quyền điều chỉnh chế độ song song / liên tiếp của task này.");
+    }
+
+    const cleanPreds = [...new Set(predecessorTaskIds.filter(Boolean))];
+    if (cleanPreds.includes(taskId)) {
+      throw new AppError(400, "DEPENDENCY_CYCLE", "Task không thể tự phụ thuộc vào chính nó.");
+    }
+
+    if (cleanPreds.length > 0) {
+      const validPreds = await tx.query<{ id: string }>(
+        `SELECT id FROM tasks WHERE mission_id = $1 AND id = ANY($2::uuid[])`,
+        [task.mission_id, cleanPreds],
+      );
+      if (validPreds.rows.length !== cleanPreds.length) {
+        throw new AppError(400, "INVALID_PREDECESSOR", "Một số task tiền nhiệm không thuộc cùng nhiệm vụ.");
+      }
+    }
+
+    // Kiểm tra toàn bộ đồ thị phụ thuộc của mission sau khi cập nhật không tạo chu trình
+    const existingDeps = await tx.query<{ task_id: string; predecessor_task_id: string }>(
+      `SELECT td.task_id, td.predecessor_task_id
+       FROM task_dependencies td
+       JOIN tasks t ON t.id = td.task_id
+       WHERE t.mission_id = $1 AND td.task_id <> $2`,
+      [task.mission_id, taskId],
+    );
+    const edges: Array<[string, string]> = [
+      ...existingDeps.rows.map((r): [string, string] => [r.task_id, r.predecessor_task_id]),
+      ...cleanPreds.map((pid): [string, string] => [taskId, pid]),
+    ];
+    assertNoDependencyCycle(edges);
+
+    await tx.query(`DELETE FROM task_dependencies WHERE task_id = $1`, [taskId]);
+    for (const pid of cleanPreds) {
+      await tx.query(
+        `INSERT INTO task_dependencies (task_id, predecessor_task_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [taskId, pid],
+      );
+    }
+
+    await writeActivity(
+      {
+        missionId: task.mission_id,
+        taskId,
+        actorId: actor.memberId,
+        action: "TASK_DEPENDENCIES_UPDATED",
+        summary:
+          cleanPreds.length === 0
+            ? `${actor.displayName} đã chuyển task ${task.code} sang chế độ chạy song song.`
+            : `${actor.displayName} đã đặt task ${task.code} chạy liên tiếp sau ${cleanPreds.length} task tiền nhiệm.`,
+      },
+      tx,
+    );
+    await writeAudit(
+      {
+        actorId: actor.memberId,
+        action: "TASK_DEPENDENCIES_UPDATED",
+        targetType: "TASK",
+        targetId: taskId,
+        safeDiff: { predecessorTaskIds: cleanPreds },
+        requestId,
+      },
+      tx,
+    );
+
+    return { taskId, predecessorTaskIds: cleanPreds };
+  });
 }

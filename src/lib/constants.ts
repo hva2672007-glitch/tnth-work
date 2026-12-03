@@ -118,6 +118,16 @@ export const ROLE_SORT_ORDER: Record<MemberRole, number> = {
   OBSERVER: 9,
 };
 
+/**
+ * Các cấp bậc cấp Ban / Ngoại lệ không bắt buộc thuộc Tổ chuyên môn:
+ * - 01.01 (HEAD), 01.02 (ACTING_HEAD), 02.02 (DEPUTY), 06 (OBSERVER)
+ */
+export const OPTIONAL_TEAM_ROLES: MemberRole[] = ["HEAD", "ACTING_HEAD", "DEPUTY", "OBSERVER"];
+
+export function isTeamOptionalForRole(role: MemberRole): boolean {
+  return OPTIONAL_TEAM_ROLES.includes(role);
+}
+
 export const TEAM_TITLE_LABELS: Record<TeamTitle, string> = {
   LEADER: "Trưởng Tổ",
   DEPUTY_LEADER: "Phó Tổ",

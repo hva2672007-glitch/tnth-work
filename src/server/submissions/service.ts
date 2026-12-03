@@ -68,6 +68,23 @@ export async function submitTaskProduct(
       throw new AppError(409, "INVALID_TASK_STATE", "Task hiện không ở trạng thái cho phép nộp sản phẩm.");
     }
 
+    // Chặn nộp sản phẩm nếu task chạy liên tiếp nhưng task tiền nhiệm chưa nghiệm thu hoàn thành
+    const blockers = await tx.query<{ code: string; title: string }>(
+      `SELECT pt.code, pt.title
+       FROM task_dependencies td
+       JOIN tasks pt ON pt.id = td.predecessor_task_id
+       WHERE td.task_id = $1 AND pt.status NOT IN ('COMPLETED', 'CANCELLED')`,
+      [taskId],
+    );
+    if (blockers.rows.length > 0) {
+      const list = blockers.rows.map((b) => `${b.code} (${b.title})`).join(", ");
+      throw new AppError(
+        409,
+        "TASK_BLOCKED_BY_PREDECESSOR",
+        `Task này chạy liên tiếp và đang chờ hoàn thành task tiền nhiệm: ${list}.`,
+      );
+    }
+
     // Kiểm tra người dùng có assignment hợp lệ đang thực hiện hoặc cần sửa
     const myAssRes = await tx.query<{ id: string; status: string }>(
       `SELECT id, status FROM task_assignments

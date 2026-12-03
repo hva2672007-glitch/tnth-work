@@ -8,6 +8,7 @@ export const EMAIL_EVENT_TYPES: ReadonlySet<string> = new Set([
   // Được giao việc
   "TASK_ASSIGNED",
   "TASK_AWAITING_DELEGATION",
+  "TASK_UNBLOCKED",
   "ASSIGNMENT_TRANSFERRED_IN",
   // Hạn nộp
   "DEADLINE_APPROACHING",

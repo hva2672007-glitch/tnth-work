@@ -7,12 +7,16 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookmarkPlus,
+  FolderPlus,
+  GitBranch,
+  Link2,
   Plus,
   Save,
   Send,
   Trash2,
   UserCheck,
   Users,
+  Zap,
 } from "lucide-react";
 import { apiFetch, randomIdempotencyKey } from "@/lib/api-client";
 import { useAuth } from "@/components/app-shell";
@@ -106,6 +110,11 @@ export default function NewMissionPage() {
 
   const [completionMode, setCompletionMode] = useState<CompletionMode>("TASKS_ONLY");
   const [completionModeReason, setCompletionModeReason] = useState("");
+  const [taskExecutionMode, setTaskExecutionMode] = useState<"PARALLEL" | "SEQUENTIAL" | "CUSTOM">("PARALLEL");
+  const [showAddGroupInline, setShowAddGroupInline] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [groupNotice, setGroupNotice] = useState<string | null>(null);
   const [tasks, setTasks] = useState<TaskDraft[]>(() => [
     {
       tempKey: "t1",
@@ -190,26 +199,90 @@ export default function NewMissionPage() {
     setTasks((prev) => prev.map((t) => ({ ...t, deadlineLocal: local })));
   };
 
+  const handleCreateGroupInline = async () => {
+    const trimmed = newGroupName.trim();
+    if (trimmed.length < 2) {
+      setError("Tên khối nhiệm vụ tối thiểu 2 ký tự.");
+      return;
+    }
+    setCreatingGroup(true);
+    setError(null);
+    setGroupNotice(null);
+    try {
+      const created = await apiFetch<{ id: string; code: string; name: string }>("/api/v1/groups", {
+        method: "POST",
+        body: JSON.stringify({ name: trimmed }),
+      });
+      setGroups((prev) => [...prev, { id: created.id, code: created.code, name: created.name }]);
+      setGroupId(created.id);
+      setNewGroupName("");
+      setShowAddGroupInline(false);
+      setGroupNotice(`Đã thêm và chọn khối nhiệm vụ "${created.name}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể thêm khối nhiệm vụ.");
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
+  const applyExecutionMode = (mode: "PARALLEL" | "SEQUENTIAL" | "CUSTOM") => {
+    setTaskExecutionMode(mode);
+    if (mode === "PARALLEL") {
+      setTasks((prev) => prev.map((t) => ({ ...t, predecessorTempKeys: [] })));
+    } else if (mode === "SEQUENTIAL") {
+      setTasks((prev) =>
+        prev.map((t, i) => ({
+          ...t,
+          predecessorTempKeys: i === 0 ? [] : [prev[i - 1].tempKey],
+        })),
+      );
+    }
+  };
+
   const addTask = () => {
-    const nextIdx = tasks.length + 1;
-    setTasks((prev) => [
-      ...prev,
-      {
-        tempKey: `t${nextIdx}`,
-        title: "",
-        deliverable: "",
-        ownerTeamId: availableTeams[0]?.id ?? teams[0]?.id ?? "",
-        assignMode: "DIRECT",
-        filterByTeam: false,
-        reviewerId: "",
-        supervisorIds: [],
-        assigneeIds: [],
-        submissionMode: "INDIVIDUAL",
-        weight: 1,
-        deadlineLocal,
-        predecessorTempKeys: [],
-      },
-    ]);
+    setTasks((prev) => {
+      const nextNum =
+        prev.reduce((max, item) => {
+          const m = item.tempKey.match(/^t(\d+)$/);
+          return m ? Math.max(max, Number(m[1])) : max;
+        }, prev.length) + 1;
+      const lastKey = prev[prev.length - 1]?.tempKey;
+      return [
+        ...prev,
+        {
+          tempKey: `t${nextNum}`,
+          title: "",
+          deliverable: "",
+          ownerTeamId: availableTeams[0]?.id ?? teams[0]?.id ?? "",
+          assignMode: "DIRECT",
+          filterByTeam: false,
+          reviewerId: "",
+          supervisorIds: [],
+          assigneeIds: [],
+          submissionMode: "INDIVIDUAL",
+          weight: 1,
+          deadlineLocal,
+          predecessorTempKeys: taskExecutionMode === "SEQUENTIAL" && lastKey ? [lastKey] : [],
+        },
+      ];
+    });
+  };
+
+  const removeTask = (idx: number) => {
+    setTasks((prev) => {
+      const removedKey = prev[idx]?.tempKey;
+      const next = prev.filter((_, i) => i !== idx);
+      if (taskExecutionMode === "SEQUENTIAL") {
+        return next.map((item, i) => ({
+          ...item,
+          predecessorTempKeys: i === 0 ? [] : [next[i - 1].tempKey],
+        }));
+      }
+      return next.map((item) => ({
+        ...item,
+        predecessorTempKeys: item.predecessorTempKeys.filter((k) => k !== removedKey),
+      }));
+    });
   };
 
   const updateTask = (idx: number, patch: Partial<TaskDraft>) => {
@@ -401,20 +474,20 @@ export default function NewMissionPage() {
   const isBoard = actor && ["HEAD", "ACTING_HEAD", "DEPUTY_INSPECTOR", "DEPUTY"].includes(actor.role);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5 sm:space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <Link href="/missions" className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-blue-600">
             <ArrowLeft className="h-3.5 w-3.5" /> Quay lại danh sách nhiệm vụ
           </Link>
-          <h1 className="mt-1 text-2xl font-bold text-slate-900">Giao nhiệm vụ mới</h1>
+          <h1 className="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">Giao nhiệm vụ mới</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <button
             type="button"
             disabled={submitting}
             onClick={() => void handleSubmit(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:flex-none"
           >
             <Save className="h-4 w-4" />
             Lưu nháp
@@ -423,7 +496,7 @@ export default function NewMissionPage() {
             type="button"
             disabled={submitting}
             onClick={() => void handleSubmit(false)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50 sm:flex-none"
           >
             <Send className="h-4 w-4" />
             {submitting ? "Đang gửi..." : "Giao nhiệm vụ"}
@@ -436,10 +509,10 @@ export default function NewMissionPage() {
       )}
 
       {/* Phần 1: Thông tin chung */}
-      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-5">
         <h2 className="text-base font-bold text-slate-900">1. Thông tin nhiệm vụ</h2>
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="sm:col-span-2">
+          <div className="min-w-0 sm:col-span-2">
             <label className="mb-1 block text-xs font-semibold text-slate-700">Tên nhiệm vụ *</label>
             <input
               type="text"
@@ -449,12 +522,24 @@ export default function NewMissionPage() {
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
             />
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Khối nhiệm vụ *</label>
+          <div className="min-w-0">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+              <label className="text-xs font-semibold text-slate-700">Khối nhiệm vụ *</label>
+              {capabilities?.canManageGroups && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddGroupInline((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline"
+                >
+                  <FolderPlus className="h-3 w-3" />
+                  {showAddGroupInline ? "Đóng" : "+ Thêm khối mới"}
+                </button>
+              )}
+            </div>
             <select
               value={groupId}
               onChange={(e) => setGroupId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -462,13 +547,41 @@ export default function NewMissionPage() {
                 </option>
               ))}
             </select>
+            {showAddGroupInline && capabilities?.canManageGroups && (
+              <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-blue-200 bg-blue-50/50 p-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleCreateGroupInline();
+                    }
+                  }}
+                  placeholder="Tên khối nhiệm vụ mới..."
+                  className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={creatingGroup || newGroupName.trim().length < 2}
+                  onClick={() => void handleCreateGroupInline()}
+                  className="shrink-0 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {creatingGroup ? "Đang lưu..." : "Lưu khối"}
+                </button>
+              </div>
+            )}
+            {groupNotice && (
+              <div className="mt-1.5 text-[11px] font-medium text-emerald-700">{groupNotice}</div>
+            )}
           </div>
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-xs font-semibold text-slate-700">Người chủ trì nhiệm vụ *</label>
             <select
               value={effectiveOwnerId}
               onChange={(e) => setOwnerId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
               {members.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -477,7 +590,7 @@ export default function NewMissionPage() {
               ))}
             </select>
           </div>
-          <div className="sm:col-span-2">
+          <div className="min-w-0 sm:col-span-2">
             <label className="mb-1 block text-xs font-semibold text-slate-700">Mô tả yêu cầu &amp; kết quả mong đợi *</label>
             <textarea
               rows={3}
@@ -487,7 +600,7 @@ export default function NewMissionPage() {
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
             />
           </div>
-          <div className="sm:col-span-2">
+          <div className="min-w-0 sm:col-span-2">
             <label className="mb-1 block text-xs font-semibold text-slate-700">Đầu ra kỳ vọng (tuỳ chọn)</label>
             <input
               type="text"
@@ -501,13 +614,13 @@ export default function NewMissionPage() {
 
         {/* Deadline + Độ khẩn tự gợi ý + Trọng tâm */}
         <div className="grid gap-4 border-t border-slate-100 pt-4 sm:grid-cols-3">
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-xs font-semibold text-slate-700">Thời hạn nộp (giờ Việt Nam) *</label>
             <input
               type="datetime-local"
               value={deadlineLocal}
               onChange={(e) => setDeadlineLocal(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
             <div className="mt-1.5 flex flex-wrap gap-1">
               {[
@@ -528,14 +641,14 @@ export default function NewMissionPage() {
             </div>
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-xs font-semibold text-slate-700">
               Mức độ khẩn (gợi ý: {URGENCY_LABELS[suggestedUrgency]})
             </label>
             <select
               value={urgencyOverride}
               onChange={(e) => setUrgencyOverride(e.target.value as UrgencyLevel | "")}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
               <option value="">Tự động ({URGENCY_LABELS[suggestedUrgency]})</option>
               <option value="FLASH">Hỏa tốc (≤ 3 giờ)</option>
@@ -554,12 +667,12 @@ export default function NewMissionPage() {
             )}
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-xs font-semibold text-slate-700">Phân loại nội dung</label>
             <select
               value={importance}
               onChange={(e) => setImportance(e.target.value as ImportanceLevel)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
               <option value="NORMAL">Thông thường</option>
               <option value="KEY">Trọng tâm</option>
@@ -569,12 +682,12 @@ export default function NewMissionPage() {
 
         {/* Mức độ mật & Nhiệm vụ thuộc sự chỉ đạo của (V2) */}
         <div className="grid gap-4 border-t border-slate-100 pt-4 sm:grid-cols-3">
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-xs font-semibold text-slate-700">Mức độ mật của nhiệm vụ</label>
             <select
               value={confidentiality}
               onChange={(e) => setConfidentiality(e.target.value as ConfidentialityLevel)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
               <option value="NORMAL">Thông thường</option>
               <option value="CONFIDENTIAL">Mật</option>
@@ -582,13 +695,13 @@ export default function NewMissionPage() {
             </select>
             <p className="mt-1 text-[11px] text-slate-500">{CONFIDENTIALITY_LABELS[confidentiality].hint}</p>
           </div>
-          <div className="sm:col-span-2">
+          <div className="min-w-0 sm:col-span-2">
             <label className="mb-1 block text-xs font-semibold text-slate-700">
               Nhiệm vụ thuộc sự chỉ đạo của (tuỳ chọn, chọn nhiều)
             </label>
             <div className="grid gap-1.5 rounded-lg border border-slate-200 bg-slate-50/50 p-2.5 text-xs sm:grid-cols-2">
               {DIRECTIVE_AUTHORITIES.map((auth) => (
-                <label key={auth} className="flex cursor-pointer items-start gap-2">
+                <label key={auth} className="flex min-w-0 cursor-pointer items-start gap-2">
                   <input
                     type="checkbox"
                     checked={directiveAuthorities.includes(auth)}
@@ -597,7 +710,7 @@ export default function NewMissionPage() {
                         prev.includes(auth) ? prev.filter((x) => x !== auth) : [...prev, auth],
                       )
                     }
-                    className="mt-0.5"
+                    className="mt-0.5 shrink-0"
                   />
                   <span className="text-slate-700">{auth}</span>
                 </label>
@@ -619,37 +732,39 @@ export default function NewMissionPage() {
             </button>
           </div>
           {refs.map((r, i) => (
-            <div key={i} className="mt-2 flex flex-wrap gap-2">
+            <div key={i} className="mt-2 flex flex-col gap-2 sm:flex-row">
               <input
                 type="text"
                 value={r.label}
                 onChange={(e) => setRefs((prev) => prev.map((x, idx) => (idx === i ? { ...x, label: e.target.value } : x)))}
                 placeholder="Tên tài liệu tham khảo"
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
               />
-              <input
-                type="url"
-                value={r.url}
-                onChange={(e) => setRefs((prev) => prev.map((x, idx) => (idx === i ? { ...x, url: e.target.value } : x)))}
-                placeholder="https://..."
-                className="flex-[2] rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-              />
-              <button
-                type="button"
-                onClick={() => setRefs((prev) => prev.filter((_, idx) => idx !== i))}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
+              <div className="flex min-w-0 flex-[2] gap-2">
+                <input
+                  type="url"
+                  value={r.url}
+                  onChange={(e) => setRefs((prev) => prev.map((x, idx) => (idx === i ? { ...x, url: e.target.value } : x)))}
+                  placeholder="https://..."
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setRefs((prev) => prev.filter((_, idx) => idx !== i))}
+                  className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           ))}
         </div>
       </section>
 
       {/* Phần 2: Danh sách task inline */}
-      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-base font-bold text-slate-900">2. Danh sách Task &amp; phân công ({tasks.length})</h2>
             <p className="text-xs text-slate-500">
               Có thể giao trực tiếp cho thành viên hoặc giao về Tổ để Trưởng/Phó tổ tiếp nhận và chia việc xuống các mem.
@@ -658,10 +773,65 @@ export default function NewMissionPage() {
           <button
             type="button"
             onClick={addTask}
-            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
           >
             <Plus className="h-3.5 w-3.5" /> Thêm task
           </button>
+        </div>
+
+        {/* Chế độ chạy task: Song song / Liên tiếp / Tùy chỉnh */}
+        <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="text-xs font-semibold text-blue-950">
+              Chế độ triển khai giữa các Task:
+            </div>
+            <div className="grid grid-cols-1 gap-1 rounded-lg border border-blue-200 bg-white p-1 text-xs sm:inline-flex">
+              <button
+                type="button"
+                onClick={() => applyExecutionMode("PARALLEL")}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition ${
+                  taskExecutionMode === "PARALLEL"
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                }`}
+              >
+                <Zap className="h-3.5 w-3.5 shrink-0" />
+                Chạy song song
+              </button>
+              <button
+                type="button"
+                onClick={() => applyExecutionMode("SEQUENTIAL")}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition ${
+                  taskExecutionMode === "SEQUENTIAL"
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                }`}
+              >
+                <Link2 className="h-3.5 w-3.5 shrink-0" />
+                Chạy liên tiếp (tuần tự)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyExecutionMode("CUSTOM")}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition ${
+                  taskExecutionMode === "CUSTOM"
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                }`}
+              >
+                <GitBranch className="h-3.5 w-3.5 shrink-0" />
+                Tùy chỉnh từng task
+              </button>
+            </div>
+          </div>
+          <p className="mt-1.5 text-[11px] text-slate-600">
+            {taskExecutionMode === "PARALLEL" &&
+              "Tất cả các task được mở đồng thời ngay khi giao nhiệm vụ — các tổ/thành viên làm song song không cần chờ nhau."}
+            {taskExecutionMode === "SEQUENTIAL" &&
+              "Task sau tự động chờ task ngay trước nghiệm thu hoàn thành mới mở nộp sản phẩm và gửi thông báo đến lượt (Task #1 → Task #2 → Task #3...)."}
+            {taskExecutionMode === "CUSTOM" &&
+              "Tự chọn cho từng task chạy song song hay nối tiếp sau một hoặc nhiều task cụ thể (VD: Task #1 và #2 song song, Task #3 chờ cả #1 và #2)."}
+          </p>
         </div>
 
         <div className="space-y-4">
@@ -669,15 +839,38 @@ export default function NewMissionPage() {
             const teamLeaders = getTeamLeaders(t.ownerTeamId);
             const teamName = teams.find((tm) => tm.id === t.ownerTeamId)?.name ?? "Tổ phụ trách";
             const visibleAssignees = getVisibleAssignees(t);
+            const predLabels = t.predecessorTempKeys
+              .map((k) => {
+                const pIdx = tasks.findIndex((other) => other.tempKey === k);
+                if (pIdx === -1) return null;
+                const pTitle = tasks[pIdx].title.trim();
+                return pTitle ? `Task #${pIdx + 1} (${pTitle})` : `Task #${pIdx + 1}`;
+              })
+              .filter(Boolean);
 
             return (
-              <div key={t.tempKey} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <span className="text-xs font-bold text-blue-800">Task #{idx + 1}</span>
+              <div key={t.tempKey} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-blue-800">Task #{idx + 1}</span>
+                    {tasks.length > 1 && (
+                      predLabels.length > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          <Link2 className="h-3 w-3 shrink-0" />
+                          Liên tiếp sau: {predLabels.join(", ")}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          <Zap className="h-3 w-3 shrink-0" />
+                          {idx === 0 && taskExecutionMode === "SEQUENTIAL" ? "Bước khởi đầu (#1)" : "Chạy song song"}
+                        </span>
+                      )
+                    )}
+                  </div>
                   {tasks.length > 1 && (
                     <button
                       type="button"
-                      onClick={() => setTasks((prev) => prev.filter((_, i) => i !== idx))}
+                      onClick={() => removeTask(idx)}
                       className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline"
                     >
                       <Trash2 className="h-3.5 w-3.5" /> Xóa task
@@ -686,7 +879,7 @@ export default function NewMissionPage() {
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <div className="sm:col-span-2">
+                  <div className="min-w-0 sm:col-span-2">
                     <label className="mb-1 block text-xs font-medium text-slate-700">Tên task *</label>
                     <input
                       type="text"
@@ -696,12 +889,12 @@ export default function NewMissionPage() {
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="mb-1 block text-xs font-medium text-slate-700">Tổ phụ trách chính *</label>
                     <select
                       value={t.ownerTeamId}
                       onChange={(e) => updateTask(idx, { ownerTeamId: e.target.value })}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                      className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                     >
                       {availableTeams.map((tm) => (
                         <option key={tm.id} value={tm.id}>
@@ -710,12 +903,12 @@ export default function NewMissionPage() {
                       ))}
                     </select>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="mb-1 block text-xs font-medium text-slate-700">Trọng số khối lượng</label>
                     <select
                       value={t.weight}
                       onChange={(e) => updateTask(idx, { weight: Number(e.target.value) })}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                      className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                     >
                       {WEIGHT_OPTIONS.map((w) => (
                         <option key={w} value={w}>
@@ -724,16 +917,16 @@ export default function NewMissionPage() {
                       ))}
                     </select>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="mb-1 block text-xs font-medium text-slate-700">Deadline task</label>
                     <input
                       type="datetime-local"
                       value={t.deadlineLocal}
                       onChange={(e) => updateTask(idx, { deadlineLocal: e.target.value })}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                      className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="mb-1 block text-xs font-medium text-slate-700">Sản phẩm yêu cầu</label>
                     <input
                       type="text"
@@ -743,12 +936,12 @@ export default function NewMissionPage() {
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="mb-1 block text-xs font-medium text-slate-700">Người nghiệm thu (mặc định Trưởng tổ)</label>
                     <select
                       value={t.reviewerId}
                       onChange={(e) => updateTask(idx, { reviewerId: e.target.value })}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                      className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                     >
                       <option value="">Tự chọn Lãnh đạo tổ phụ trách</option>
                       {members
@@ -761,12 +954,12 @@ export default function NewMissionPage() {
                     </select>
                   </div>
                   {t.assignMode === "DIRECT" && t.assigneeIds.length > 1 && (
-                    <div>
+                    <div className="min-w-0">
                       <label className="mb-1 block text-xs font-medium text-slate-700">Chế độ nộp sản phẩm</label>
                       <select
                         value={t.submissionMode}
                         onChange={(e) => updateTask(idx, { submissionMode: e.target.value as SubmissionMode })}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                        className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                       >
                         <option value="INDIVIDUAL">Nộp riêng từng người</option>
                         <option value="SHARED">Nộp chung 1 sản phẩm nhóm</option>
@@ -776,33 +969,33 @@ export default function NewMissionPage() {
                 </div>
 
                 {/* Chế độ phân công: Giao trực tiếp vs Giao Tổ trưởng phân công */}
-                <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="mt-3 min-w-0 rounded-lg border border-slate-200 bg-white p-2.5 sm:p-3">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <span className="text-xs font-semibold text-slate-700">Hình thức phân công người thực hiện</span>
-                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+                    <div className="grid w-full grid-cols-2 rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs sm:inline-flex sm:w-auto">
                       <button
                         type="button"
                         onClick={() => updateTask(idx, { assignMode: "DIRECT" })}
-                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
+                        className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-center font-semibold transition sm:px-2.5 sm:py-1 ${
                           t.assignMode === "DIRECT"
                             ? "bg-white text-blue-700 shadow-xs"
                             : "text-slate-600 hover:text-slate-900"
                         }`}
                       >
-                        <UserCheck className="h-3.5 w-3.5" />
-                        Giao trực tiếp
+                        <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">Giao trực tiếp</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => updateTask(idx, { assignMode: "TEAM_LEAD", assigneeIds: [] })}
-                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
+                        className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-center font-semibold transition sm:px-2.5 sm:py-1 ${
                           t.assignMode === "TEAM_LEAD"
                             ? "bg-white text-blue-700 shadow-xs"
                             : "text-slate-600 hover:text-slate-900"
                         }`}
                       >
-                        <Users className="h-3.5 w-3.5" />
-                        Giao Tổ trưởng phân công
+                        <Users className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">Giao Tổ trưởng</span>
                       </button>
                     </div>
                   </div>
@@ -824,12 +1017,12 @@ export default function NewMissionPage() {
                     </div>
                   ) : (
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                      <div>
-                        <div className="mb-1 flex items-center justify-between gap-2">
+                      <div className="min-w-0 overflow-hidden">
+                        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                           <label className="text-xs font-medium text-slate-700">
                             Người thực hiện ({t.assigneeIds.length} đã chọn)
                           </label>
-                          <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-blue-700">
+                          <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-[11px] font-medium text-blue-700">
                             <input
                               type="checkbox"
                               checked={t.filterByTeam}
@@ -838,24 +1031,27 @@ export default function NewMissionPage() {
                             Chỉ hiện tổ phụ trách
                           </label>
                         </div>
-                        <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/40 p-2">
+                        <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/40 p-1.5 sm:p-2">
                           {visibleAssignees.length === 0 ? (
                             <p className="py-2 text-center text-xs text-slate-400">Không có thành viên phù hợp trong bộ lọc.</p>
                           ) : (
                             visibleAssignees.map((m) => (
                               <label
                                 key={m.id}
-                                className="flex cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 text-xs text-slate-700 hover:bg-white"
+                                className="flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 text-xs text-slate-700 hover:bg-white"
                               >
-                                <span className="flex min-w-0 items-center gap-2">
+                                <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                                   <input
                                     type="checkbox"
+                                    className="shrink-0"
                                     checked={t.assigneeIds.includes(m.id)}
                                     onChange={() => toggleTaskMember(idx, "assigneeIds", m.id)}
                                   />
-                                  <span className="truncate font-medium text-slate-900">{m.displayName}</span>
-                                  <span className="truncate text-[11px] text-slate-400">
-                                    ({m.primaryTeam?.name?.replace("Tổ ", "") ?? "Ban"})
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate font-medium text-slate-900">{m.displayName}</span>
+                                    <span className="block truncate text-[11px] text-slate-400">
+                                      {m.primaryTeam?.name?.replace("Tổ ", "") ?? "Cấp Ban"}
+                                    </span>
                                   </span>
                                 </span>
                                 {m.workload && (
@@ -871,26 +1067,29 @@ export default function NewMissionPage() {
                         </div>
                       </div>
 
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-700">
+                      <div className="min-w-0 overflow-hidden">
+                        <label className="mb-1.5 block text-xs font-medium text-slate-700">
                           Thường vụ phụ trách / theo dõi ({t.supervisorIds.length} đã chọn)
                         </label>
-                        <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/40 p-2">
+                        <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/40 p-1.5 sm:p-2">
                           {members
-                            .filter((m) => m.role !== "MEMBER")
+                            .filter((m) => m.role !== "MEMBER" && m.role !== "COLLABORATOR")
                             .map((m) => (
                               <label
                                 key={m.id}
-                                className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs text-slate-700 hover:bg-white"
+                                className="flex min-w-0 cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs text-slate-700 hover:bg-white"
                               >
                                 <input
                                   type="checkbox"
+                                  className="shrink-0"
                                   checked={t.supervisorIds.includes(m.id)}
                                   onChange={() => toggleTaskMember(idx, "supervisorIds", m.id)}
                                 />
-                                <span className="font-medium text-slate-900">{m.displayName}</span>
-                                <span className="text-[11px] text-slate-400">
-                                  ({m.primaryTeam?.name?.replace("Tổ ", "") ?? "Ban"})
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate font-medium text-slate-900">{m.displayName}</span>
+                                  <span className="block truncate text-[11px] text-slate-400">
+                                    {m.primaryTeam?.name?.replace("Tổ ", "") ?? "Cấp Ban"}
+                                  </span>
                                 </span>
                               </label>
                             ))}
@@ -900,30 +1099,57 @@ export default function NewMissionPage() {
                   )}
                 </div>
 
-                {/* Task tiền nhiệm */}
-                {tasks.length > 1 && (
-                  <div className="mt-3">
-                    <label className="mb-1 block text-xs font-medium text-slate-700">Phụ thuộc task trước (tuỳ chọn)</label>
+                {/* Task tiền nhiệm (chế độ tùy chỉnh từng task) */}
+                {tasks.length > 1 && taskExecutionMode === "CUSTOM" && (
+                  <div className="mt-3 rounded-lg border border-slate-200 bg-white p-2.5">
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Chế độ chạy của Task #{idx + 1}
+                      </label>
+                      {t.predecessorTempKeys.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => updateTask(idx, { predecessorTempKeys: [] })}
+                          className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                        >
+                          Chuyển về chạy song song
+                        </button>
+                      )}
+                    </div>
+                    <p className="mb-2 text-[11px] text-slate-500">
+                      Không tích ô nào = <strong>chạy song song</strong>. Tích chọn các task cần hoàn thành trước để chạy <strong>liên tiếp</strong>:
+                    </p>
                     <div className="flex flex-wrap gap-2">
-                      {tasks
-                        .filter((other) => other.tempKey !== t.tempKey)
-                        .map((other) => (
-                          <label key={other.tempKey} className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-white px-2 py-1 text-xs">
+                      {tasks.map((other, otherIdx) => {
+                        if (other.tempKey === t.tempKey) return null;
+                        const checked = t.predecessorTempKeys.includes(other.tempKey);
+                        return (
+                          <label
+                            key={other.tempKey}
+                            className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition ${
+                              checked
+                                ? "border-amber-300 bg-amber-50 font-medium text-amber-900"
+                                : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                            }`}
+                          >
                             <input
                               type="checkbox"
-                              checked={t.predecessorTempKeys.includes(other.tempKey)}
+                              checked={checked}
                               onChange={() => {
-                                const has = t.predecessorTempKeys.includes(other.tempKey);
                                 updateTask(idx, {
-                                  predecessorTempKeys: has
+                                  predecessorTempKeys: checked
                                     ? t.predecessorTempKeys.filter((k) => k !== other.tempKey)
                                     : [...t.predecessorTempKeys, other.tempKey],
                                 });
                               }}
                             />
-                            {other.title.trim() || other.tempKey}
+                            <span className="truncate">
+                              Task #{otherIdx + 1}
+                              {other.title.trim() ? `: ${other.title.trim()}` : ""}
+                            </span>
                           </label>
-                        ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -934,7 +1160,7 @@ export default function NewMissionPage() {
       </section>
 
       {/* Phần 3: Kênh đăng tải & Điều kiện hoàn thành */}
-      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-bold text-slate-900">3. Kênh đăng tải &amp; Điều kiện hoàn thành</h2>
@@ -996,7 +1222,7 @@ export default function NewMissionPage() {
                   value={item.name}
                   onChange={(e) => updateCustomChannelRow(item.key, e.target.value)}
                   placeholder="Nhập tên trang/kênh khác (vd: Fanpage Hội Sinh viên, YouTube...)"
-                  className="min-w-[220px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+                  className="min-w-0 w-full flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none sm:min-w-[220px] sm:w-auto"
                 />
                 {capabilities?.canManageChannels && (
                   <button

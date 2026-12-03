@@ -23,7 +23,7 @@ const CreateLocalMemberSchema = z.object({
     "COLLABORATOR",
     "OBSERVER",
   ]),
-  primaryTeamId: z.string().uuid("Chọn tổ chuyên môn chính hợp lệ."),
+  primaryTeamId: z.string().uuid("Chọn tổ chuyên môn chính hợp lệ.").nullable().optional().or(z.literal("")),
   primaryTeamTitle: z.enum(["MEMBER", "LEADER", "DEPUTY_LEADER"]).optional(),
   secondaryTeamIds: z.array(z.string().uuid()).optional(),
 });
@@ -33,7 +33,10 @@ export async function POST(request: NextRequest) {
     assertSameOrigin(request);
     const actor = await requireRequestActor(request, { forceRecheck: true });
     const input = CreateLocalMemberSchema.parse(await request.json());
-    const created = await createLocalMember(actor, input);
+    const created = await createLocalMember(actor, {
+      ...input,
+      primaryTeamId: input.primaryTeamId ? input.primaryTeamId : null,
+    });
     return okJson(created, 201);
   } catch (err) {
     return errorJson(err);

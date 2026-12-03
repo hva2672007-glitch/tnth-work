@@ -143,133 +143,165 @@ export default function SettingsPage() {
 
       {/* Tab Khối nhiệm vụ */}
       {tab === "groups" && (
-        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           {capabilities?.canManageGroups && (
-            <div className="flex gap-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = newGroupName.trim();
+                if (trimmed.length < 2) {
+                  setError("Tên khối nhiệm vụ tối thiểu 2 ký tự.");
+                  return;
+                }
+                void run(async () => {
+                  await apiFetch("/api/v1/groups", { method: "POST", body: JSON.stringify({ name: trimmed }) });
+                  setNewGroupName("");
+                }, `Đã thêm khối nhiệm vụ "${trimmed}".`);
+              }}
+              className="flex flex-col gap-2 sm:flex-row"
+            >
               <input
                 type="text"
                 value={newGroupName}
                 onChange={(e) => setNewGroupName(e.target.value)}
                 placeholder="Tên khối nhiệm vụ mới (vd: Truyền thông tháng 12)..."
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
               <button
-                type="button"
-                onClick={() => {
-                  if (!newGroupName.trim()) return;
-                  void run(async () => {
-                    await apiFetch("/api/v1/groups", { method: "POST", body: JSON.stringify({ name: newGroupName.trim() }) });
-                    setNewGroupName("");
-                  }, "Đã thêm khối nhiệm vụ mới.");
-                }}
-                className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+                type="submit"
+                disabled={newGroupName.trim().length < 2}
+                className="inline-flex items-center justify-center gap-1 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
               >
                 <Plus className="h-4 w-4" /> Thêm khối
               </button>
-            </div>
+            </form>
           )}
-          <table className="excel-table">
-            <thead>
-              <tr>
-                <th>Mã</th>
-                <th>Tên khối nhiệm vụ</th>
-                <th>Số nhiệm vụ</th>
-                <th>Trạng thái</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {groups.map((g) => (
-                <tr key={g.id}>
-                  <td className="font-mono text-xs">{g.code}</td>
-                  <td className="font-semibold">{g.name}</td>
-                  <td>{g.missionCount}</td>
-                  <td className="text-xs">{g.active ? "Đang dùng" : "Đã ngừng"}</td>
-                  <td>
-                    {capabilities?.canManageGroups && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void run(
-                            () => apiFetch(`/api/v1/groups/${g.id}`, { method: "PATCH", body: JSON.stringify({ active: !g.active }) }),
-                            g.active ? "Đã ngừng sử dụng khối nhiệm vụ." : "Đã kích hoạt lại khối nhiệm vụ.",
-                          )
-                        }
-                        className="text-xs font-semibold text-blue-600 hover:underline"
-                      >
-                        {g.active ? "Ngừng dùng" : "Kích hoạt lại"}
-                      </button>
-                    )}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="excel-table">
+              <thead>
+                <tr>
+                  <th>Mã</th>
+                  <th>Tên khối nhiệm vụ</th>
+                  <th>Số nhiệm vụ</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {groups.map((g) => (
+                  <tr key={g.id}>
+                    <td className="font-mono text-xs">{g.code}</td>
+                    <td className="font-semibold">{g.name}</td>
+                    <td>{g.missionCount}</td>
+                    <td className="text-xs">{g.active ? "Đang dùng" : "Đã ngừng"}</td>
+                    <td className="whitespace-nowrap">
+                      {capabilities?.canManageGroups && (
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const renamed = window.prompt("Nhập tên mới cho khối nhiệm vụ:", g.name);
+                              if (!renamed || renamed.trim().length < 2 || renamed.trim() === g.name) return;
+                              void run(
+                                () => apiFetch(`/api/v1/groups/${g.id}`, { method: "PATCH", body: JSON.stringify({ name: renamed.trim() }) }),
+                                "Đã đổi tên khối nhiệm vụ.",
+                              );
+                            }}
+                            className="text-xs font-semibold text-slate-600 hover:text-blue-700 hover:underline"
+                          >
+                            Đổi tên
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void run(
+                                () => apiFetch(`/api/v1/groups/${g.id}`, { method: "PATCH", body: JSON.stringify({ active: !g.active }) }),
+                                g.active ? "Đã ngừng sử dụng khối nhiệm vụ." : "Đã kích hoạt lại khối nhiệm vụ.",
+                              )
+                            }
+                            className="text-xs font-semibold text-blue-600 hover:underline"
+                          >
+                            {g.active ? "Ngừng dùng" : "Kích hoạt lại"}
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
 
       {/* Tab Kênh đăng tải */}
       {tab === "channels" && (
-        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           {capabilities?.canManageChannels && (
-            <div className="flex gap-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (newChannelName.trim().length < 2) return;
+                void run(async () => {
+                  await apiFetch("/api/v1/channels", { method: "POST", body: JSON.stringify({ name: newChannelName.trim() }) });
+                  setNewChannelName("");
+                }, "Đã thêm kênh đăng tải.");
+              }}
+              className="flex flex-col gap-2 sm:flex-row"
+            >
               <input
                 type="text"
                 value={newChannelName}
                 onChange={(e) => setNewChannelName(e.target.value)}
                 placeholder="Tên kênh đăng tải mới..."
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
               <button
-                type="button"
-                onClick={() => {
-                  if (!newChannelName.trim()) return;
-                  void run(async () => {
-                    await apiFetch("/api/v1/channels", { method: "POST", body: JSON.stringify({ name: newChannelName.trim() }) });
-                    setNewChannelName("");
-                  }, "Đã thêm kênh đăng tải.");
-                }}
-                className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+                type="submit"
+                disabled={newChannelName.trim().length < 2}
+                className="inline-flex items-center justify-center gap-1 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
               >
                 <Plus className="h-4 w-4" /> Thêm kênh
               </button>
-            </div>
+            </form>
           )}
-          <table className="excel-table">
-            <thead>
-              <tr>
-                <th>Mã</th>
-                <th>Tên kênh / nền tảng</th>
-                <th>Trạng thái</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {channels.map((c) => (
-                <tr key={c.id}>
-                  <td className="font-mono text-xs">{c.code}</td>
-                  <td className="font-medium">{c.name}</td>
-                  <td className="text-xs">{c.active ? "Đang dùng" : "Đã ngừng"}</td>
-                  <td>
-                    {capabilities?.canManageChannels && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void run(
-                            () => apiFetch(`/api/v1/channels/${c.id}`, { method: "PATCH", body: JSON.stringify({ active: !c.active }) }),
-                            "Đã cập nhật trạng thái kênh.",
-                          )
-                        }
-                        className="text-xs font-semibold text-blue-600 hover:underline"
-                      >
-                        {c.active ? "Tắt" : "Bật"}
-                      </button>
-                    )}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="excel-table">
+              <thead>
+                <tr>
+                  <th>Mã</th>
+                  <th>Tên kênh / nền tảng</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {channels.map((c) => (
+                  <tr key={c.id}>
+                    <td className="font-mono text-xs">{c.code}</td>
+                    <td className="font-medium">{c.name}</td>
+                    <td className="text-xs">{c.active ? "Đang dùng" : "Đã ngừng"}</td>
+                    <td>
+                      {capabilities?.canManageChannels && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void run(
+                              () => apiFetch(`/api/v1/channels/${c.id}`, { method: "PATCH", body: JSON.stringify({ active: !c.active }) }),
+                              "Đã cập nhật trạng thái kênh.",
+                            )
+                          }
+                          className="text-xs font-semibold text-blue-600 hover:underline"
+                        >
+                          {c.active ? "Tắt" : "Bật"}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
 

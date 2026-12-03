@@ -1,16 +1,17 @@
+import { randomBytes } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { assertSameOrigin, requireRequestActor } from "@/server/auth/session";
 import { requirePermission } from "@/server/authorization/policy";
 import { query } from "@/server/db";
 import { writeAudit } from "@/server/audit/service";
-import { errorJson, okJson } from "@/server/errors";
+import { AppError, errorJson, okJson } from "@/server/errors";
 
 export const runtime = "nodejs";
 
 const CreateGroupSchema = z.object({
-  code: z.string().min(2).max(40).optional(),
-  name: z.string().min(2, "Tên khối nhiệm vụ tối thiểu 2 ký tự.").max(140),
+  code: z.string().trim().min(2).max(40).optional(),
+  name: z.string().trim().min(2, "Tên khối nhiệm vụ tối thiểu 2 ký tự.").max(140),
   description: z.string().max(400).optional(),
   sortOrder: z.number().int().min(0).optional(),
 });
@@ -58,7 +59,11 @@ export async function POST(request: NextRequest) {
     const input = CreateGroupSchema.parse(await request.json());
     const code =
       input.code?.trim().toUpperCase() ||
-      `KHOI-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+      `KHOI-${Date.now().toString(36).toUpperCase().slice(-4)}${randomBytes(2).toString("hex").toUpperCase()}`;
+    const existingCode = await query<{ id: string }>("SELECT id FROM task_groups WHERE code = $1", [code]);
+    if (existingCode[0]) {
+      throw new AppError(409, "GROUP_CODE_EXISTS", `Mã khối nhiệm vụ "${code}" đã tồn tại.`);
+    }
     const rows = await query<{ id: string }>(
       `INSERT INTO task_groups (code, name, description, sort_order, created_by)
        VALUES ($1, $2, $3, $4, $5) RETURNING id`,

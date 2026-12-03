@@ -7,15 +7,13 @@ import { errorJson, okJson } from "@/server/errors";
 export const runtime = "nodejs";
 
 const TeamsSchema = z.object({
-  memberships: z
-    .array(
-      z.object({
-        teamId: z.string().uuid(),
-        isPrimary: z.boolean(),
-        teamTitle: z.enum(["MEMBER", "LEADER", "DEPUTY_LEADER"]),
-      }),
-    )
-    .min(1),
+  memberships: z.array(
+    z.object({
+      teamId: z.string().uuid(),
+      isPrimary: z.boolean(),
+      teamTitle: z.enum(["MEMBER", "LEADER", "DEPUTY_LEADER"]),
+    }),
+  ),
 });
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {

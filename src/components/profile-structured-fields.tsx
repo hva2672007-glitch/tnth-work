@@ -235,7 +235,7 @@ export function SocialLinksField({
               value={item.handle}
               onChange={(e) => updateAt(idx, { handle: e.target.value })}
               placeholder={SOCIAL_PLACEHOLDERS[item.platform] ?? SOCIAL_PLACEHOLDERS.Khác}
-              className="min-w-[200px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs disabled:bg-slate-100"
+              className="min-w-0 w-full flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs disabled:bg-slate-100 sm:min-w-[200px] sm:w-auto"
             />
 
             {!disabled && (
@@ -419,7 +419,7 @@ export function YouthAchievementsField({
                   value={draft.content}
                   onChange={(e) => setDraft({ ...draft, content: e.target.value })}
                   placeholder="công tác Đoàn và phong trào thanh niên trường học"
-                  className="min-w-[240px] flex-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs"
+                  className="min-w-0 w-full flex-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs sm:min-w-[240px] sm:w-auto"
                 />
               </>
             ) : (
@@ -430,7 +430,7 @@ export function YouthAchievementsField({
                   value={draft.content}
                   onChange={(e) => setDraft({ ...draft, content: e.target.value })}
                   placeholder="VD: Học sinh 3 tốt / Sinh viên 5 tốt / Thanh niên tiên tiến làm theo lời Bác"
-                  className="min-w-[260px] flex-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs"
+                  className="min-w-0 w-full flex-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs sm:min-w-[260px] sm:w-auto"
                 />
               </>
             )}
@@ -479,7 +479,7 @@ export function YouthAchievementsField({
               value={draft.issuer}
               onChange={(e) => setDraft({ ...draft, issuer: e.target.value })}
               placeholder="VD: BTV Đoàn phường / BCH Trung ương Đoàn"
-              className="min-w-[200px] flex-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs"
+              className="min-w-0 w-full flex-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs sm:min-w-[200px] sm:w-auto"
             />
             <span className="text-slate-700">cấp ngày</span>
             <input

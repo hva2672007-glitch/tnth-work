@@ -26,6 +26,7 @@ import {
   resetLocalMemberPassword,
   revokeMemberAccess,
   updateMemberProfile,
+  updateMemberTeams,
 } from "@/server/members/service";
 import {
   concludeCouncilItem,
@@ -55,6 +56,7 @@ import {
   requestDeadlineExtension,
   resolveDeadlineExtension,
   updateMission,
+  updateTaskDependencies,
 } from "@/server/missions/workflow";
 import {
   addPublicationLink,
@@ -953,5 +955,131 @@ describe("Integration End-to-End theo kịch bản mục 18.3", () => {
     const inspectorKpi = kpiV2.members.find((m) => m.memberId === inspector.memberId)!;
     expect(inspectorKpi.bonus.councilSubmissions).toBe(1);
     expect(inspectorKpi.bonus.councilConclusions).toBe(1);
+  });
+
+  it("Kịch bản 14: Cấp Ban (01.01/01.02/02.02) không bắt buộc chọn tổ, chuyển tổ chính + thêm tổ phụ, lưu ngày hồ sơ chính xác, và task chạy song song / liên tiếp", async () => {
+    // 1. Tạo Phó Ban 02.02 không thuộc tổ nào -> thành công; tạo MEMBER không tổ -> bị chặn 400
+    const depNoTeam = await createLocalMember(head, {
+      username: "phoban.khongto",
+      displayName: "Phó Ban Cấp Ban",
+      password: "Password@2026",
+      role: "DEPUTY",
+      primaryTeamId: null,
+    });
+    const depNoTeamDetail = await getMemberDetail(head, depNoTeam.memberId);
+    expect(depNoTeamDetail.teams).toEqual([]);
+
+    await expect(
+      createLocalMember(head, {
+        username: "mem.khongto",
+        displayName: "Thành Viên Thiếu Tổ",
+        password: "Password@2026",
+        role: "MEMBER",
+        primaryTeamId: null,
+      }),
+    ).rejects.toMatchObject({ status: 400, code: "PRIMARY_TEAM_REQUIRED" });
+
+    // 2. Chuyển tổ chính & thêm tổ phụ cho thành viên; cho phép xóa sạch tổ với 01.01/02.02 nhưng cấm với MEMBER
+    await updateMemberTeams(head, memNd.memberId, [
+      { teamId: teamMediaId, isPrimary: true, teamTitle: "MEMBER" },
+      { teamId: teamNdId, isPrimary: false, teamTitle: "MEMBER" },
+    ]);
+    const afterTeamSwap = await getMemberDetail(head, memNd.memberId);
+    expect(afterTeamSwap.teams.find((t) => t.isPrimary)?.id).toBe(teamMediaId);
+    expect(afterTeamSwap.teams.filter((t) => !t.isPrimary).map((t) => t.id)).toEqual([teamNdId]);
+
+    await expect(updateMemberTeams(head, memNd.memberId, [])).rejects.toMatchObject({
+      status: 400,
+      code: "INVALID_PRIMARY_TEAM",
+    });
+
+    // Khôi phục memNd về Tổ Nội dung + thêm Tổ Media làm tổ phụ
+    await updateMemberTeams(head, memNd.memberId, [
+      { teamId: teamNdId, isPrimary: true, teamTitle: "MEMBER" },
+      { teamId: teamMediaId, isPrimary: false, teamTitle: "MEMBER" },
+    ]);
+
+    // HEAD được phép bỏ hết tổ (Cấp Ban không thuộc tổ)
+    await updateMemberTeams(head, deputy.memberId, []);
+    const depCleared = await getMemberDetail(head, deputy.memberId);
+    expect(depCleared.teams).toEqual([]);
+
+    // 3. Lưu ngày tháng trên hồ sơ thành viên phải trả đúng ngày đã khai (không bị lệch múi giờ)
+    const savedProfile = await updateMemberProfile(head, depNoTeam.memberId, {
+      dob: "2001-05-15",
+      joinedOn: "2026-12-02",
+      isUnionMember: true,
+      unionJoinedOn: "2017-03-26",
+      isPartyMember: true,
+      partyProbationaryOn: "2024-05-19",
+      partyOfficialOn: "2025-05-19",
+    });
+    expect(savedProfile.profile?.dob).toBe("2001-05-15");
+    expect(savedProfile.profile?.joinedOn).toBe("2026-12-02");
+    expect(savedProfile.profile?.unionJoinedOn).toBe("2017-03-26");
+    expect(savedProfile.profile?.partyProbationaryOn).toBe("2024-05-19");
+    expect(savedProfile.profile?.partyOfficialOn).toBe("2025-05-19");
+
+    // 4. Task chạy liên tiếp vs song song: chặn nộp trước khi task tiền nhiệm xong, mở khóa & báo TASK_UNBLOCKED khi xong, cho phép chuyển sang song song
+    const due = new Date(Date.now() + 24 * 3600_000).toISOString();
+    const seqMission = await createMission(head, {
+      groupId: groupAId,
+      title: "Nhiệm vụ kiểm thử chạy liên tiếp & song song",
+      description: "Task 2 chạy liên tiếp sau Task 1; Task 3 tách thêm rồi chuyển song song",
+      ownerId: head.memberId,
+      deadline: due,
+      tasks: [
+        { tempKey: "s1", title: "Bước 1: Viết nội dung", ownerTeamId: teamNdId, deadline: due, assigneeIds: [memNd.memberId] },
+        { tempKey: "s2", title: "Bước 2: Thiết kế theo bài viết", ownerTeamId: teamMediaId, deadline: due, assigneeIds: [memMedia.memberId], predecessorTempKeys: ["s1"] },
+      ],
+    });
+
+    const seqDetail = await getMissionDetail(head, seqMission.id);
+    const tStep1 = seqDetail.tasks[0];
+    const tStep2 = seqDetail.tasks[1];
+    expect(tStep1.isBlocked).toBe(false);
+    expect(tStep2.isBlocked).toBe(true);
+
+    // Bước 2 nhận việc rồi thử nộp sớm khi Bước 1 chưa hoàn thành -> bị chặn 409 TASK_BLOCKED_BY_PREDECESSOR
+    await assignmentAction(memMedia, tStep2.assignments[0].id, "accept", {});
+    await expect(
+      submitTaskProduct(memMedia, tStep2.id, { textContent: "Nộp sớm trước khi có nội dung" }),
+    ).rejects.toMatchObject({ status: 409, code: "TASK_BLOCKED_BY_PREDECESSOR" });
+
+    // Hoàn thành & nghiệm thu Bước 1 -> Bước 2 tự mở khóa và gửi thông báo TASK_UNBLOCKED cho memMedia
+    await assignmentAction(memNd, tStep1.assignments[0].id, "accept", {});
+    const sub1 = await submitTaskProduct(memNd, tStep1.id, { textContent: "Đã hoàn thiện bài viết Bước 1" });
+    await reviewSubmissionVersion(leadNd, sub1.versionId, "APPROVED", { note: "Đạt" });
+
+    const afterStep1 = await getMissionDetail(head, seqMission.id);
+    expect(afterStep1.tasks[1].isBlocked).toBe(false);
+
+    const unblockedNotifs = await query<{ event_type: string }>(
+      `SELECT event_type FROM notifications WHERE recipient_id = $1 AND target_id = $2 AND event_type = 'TASK_UNBLOCKED'`,
+      [memMedia.memberId, seqMission.id],
+    );
+    expect(unblockedNotifs.length).toBe(1);
+
+    // Tách thêm Task 3 phụ thuộc Task 2 -> đang bị khóa -> quản lý chuyển sang song song -> nộp được ngay!
+    const tStep3 = await addTaskToMission(head, seqMission.id, {
+      title: "Bước 3: Chuẩn bị caption đăng bài",
+      ownerTeamId: teamNdId,
+      deadline: due,
+      assigneeIds: [memNd.memberId],
+      predecessorTaskIds: [tStep2.id],
+    });
+    const withStep3 = await getMissionDetail(head, seqMission.id);
+    const step3Obj = withStep3.tasks.find((t) => t.id === tStep3.id)!;
+    expect(step3Obj.isBlocked).toBe(true);
+
+    await assignmentAction(memNd, step3Obj.assignments[0].id, "accept", {});
+    await expect(
+      submitTaskProduct(memNd, tStep3.id, { textContent: "Nộp khi đang liên tiếp" }),
+    ).rejects.toMatchObject({ status: 409, code: "TASK_BLOCKED_BY_PREDECESSOR" });
+
+    // Chuyển Task 3 sang chạy song song (bỏ phụ thuộc) -> nộp thành công!
+    await updateTaskDependencies(head, tStep3.id, []);
+    const sub3 = await submitTaskProduct(memNd, tStep3.id, { textContent: "Nộp sau khi chuyển sang chạy song song" });
+    expect(sub3.state).toBe("SUBMITTED");
   });
 });

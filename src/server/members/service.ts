@@ -15,7 +15,7 @@ import { writeAudit } from "@/server/audit/service";
 import { createNotification } from "@/server/notifications/service";
 import { AppError } from "@/server/errors";
 import { currentVnYearMonth, vnMonthRange } from "@/lib/date";
-import type { ActivityStatus, MemberRole, TeamTitle, UrgencyLevel } from "@/lib/constants";
+import { isTeamOptionalForRole, type ActivityStatus, type MemberRole, type TeamTitle, type UrgencyLevel } from "@/lib/constants";
 
 export type WorkloadLevel = "FREE" | "NORMAL" | "BUSY" | "OVERLOADED";
 
@@ -497,13 +497,22 @@ export async function getMembersWorkload(
 function toIsoDateOnly(val: unknown): string | null {
   if (!val) return null;
   if (val instanceof Date) {
-    return Number.isNaN(val.getTime()) ? null : val.toISOString().slice(0, 10);
+    if (Number.isNaN(val.getTime())) return null;
+    // Dùng thành phần lịch theo múi giờ local của Node (tương thích cách pg parse DATE thành 00:00 local)
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, "0");
+    const d = String(val.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
   }
   const s = String(val).trim();
   if (!s) return null;
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
   const parsed = new Date(s);
-  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const y = parsed.getFullYear();
+  const m = String(parsed.getMonth() + 1).padStart(2, "0");
+  const d = String(parsed.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 export async function getMemberDetail(actor: AuthActor, targetMemberId: string) {
@@ -573,7 +582,21 @@ export async function getMemberDetail(actor: AuthActor, targetMemberId: string) 
     joined_on: string | null;
     profile_complete_at: Date | null;
     updated_at: Date;
-  }>(`SELECT * FROM member_profiles WHERE member_id = $1`, [targetMemberId]);
+  }>(
+    `SELECT member_id, full_name, avatar_file_id,
+            to_char(dob, 'YYYY-MM-DD') AS dob,
+            birthplace, hometown, email, phone, social_links, current_org,
+            is_union_member,
+            to_char(union_joined_on, 'YYYY-MM-DD') AS union_joined_on,
+            is_party_member,
+            to_char(party_probationary_on, 'YYYY-MM-DD') AS party_probationary_on,
+            to_char(party_official_on, 'YYYY-MM-DD') AS party_official_on,
+            youth_union_position, education, academic_achievements, youth_achievements,
+            to_char(joined_on, 'YYYY-MM-DD') AS joined_on,
+            profile_complete_at, updated_at
+     FROM member_profiles WHERE member_id = $1`,
+    [targetMemberId],
+  );
 
   const roleHistory = await query<{
     id: string;
@@ -686,7 +709,7 @@ export async function grantMemberAccess(
   input: {
     externalAccountId: string;
     role: MemberRole;
-    primaryTeamId: string;
+    primaryTeamId?: string | null;
     primaryTeamTitle?: TeamTitle;
     secondaryTeamIds?: string[];
   },
@@ -700,7 +723,12 @@ export async function grantMemberAccess(
       ? "Tổ phó Tổ chuyên môn (03.02) chỉ được cấp tài khoản cho Bậc 05 (Cộng tác viên) thuộc tổ mình."
       : "Chỉ Trưởng Ban Biên tập (01.01) được cấp quyền truy cập từ Bậc 01.02 trở xuống.",
   );
-  if (actor.role === "TEAM_DEPUTY" && !actor.leadTeamIds.includes(input.primaryTeamId)) {
+
+  const primaryTeamId = input.primaryTeamId?.trim() || null;
+  if (!primaryTeamId && !isTeamOptionalForRole(input.role)) {
+    throw new AppError(400, "PRIMARY_TEAM_REQUIRED", "Cấp bậc này bắt buộc chọn Tổ chuyên môn chính.");
+  }
+  if (actor.role === "TEAM_DEPUTY" && (!primaryTeamId || !actor.leadTeamIds.includes(primaryTeamId))) {
     throw new AppError(403, "FORBIDDEN", "Tổ phó (03.02) chỉ được cấp tài khoản Bậc 05 vào tổ mình phụ trách.");
   }
 
@@ -715,12 +743,16 @@ export async function grantMemberAccess(
   }
 
   return withTransaction(async (tx) => {
-    const teamCheck = await tx.query<{ id: string }>(
-      "SELECT id FROM teams WHERE id = $1 AND active = true",
-      [input.primaryTeamId],
-    );
-    if (!teamCheck.rows[0]) {
-      throw new AppError(400, "INVALID_TEAM", "Tổ chuyên môn chính không tồn tại hoặc đã ngừng hoạt động.");
+    const secondaryIds = [...new Set((input.secondaryTeamIds ?? []).filter((id) => id && id !== primaryTeamId))];
+    const allTeamIdsToVerify = [...new Set([...(primaryTeamId ? [primaryTeamId] : []), ...secondaryIds])];
+    if (allTeamIdsToVerify.length > 0) {
+      const teamCheck = await tx.query<{ id: string }>(
+        "SELECT id FROM teams WHERE id = ANY($1::uuid[]) AND active = true",
+        [allTeamIdsToVerify],
+      );
+      if (teamCheck.rows.length !== allTeamIdsToVerify.length) {
+        throw new AppError(400, "INVALID_TEAM", "Tổ chuyên môn được chọn không tồn tại hoặc đã ngừng hoạt động.");
+      }
     }
 
     const existing = await tx.query<{ id: string; role: MemberRole }>(
@@ -730,11 +762,15 @@ export async function grantMemberAccess(
 
     let memberId: string;
     const teamTitle: TeamTitle =
-      input.role === "TEAM_LEAD" || input.role === "DEPUTY_INSPECTOR"
-        ? "LEADER"
-        : input.role === "TEAM_DEPUTY"
+      input.role === "TEAM_LEAD"
+        ? input.primaryTeamTitle === "DEPUTY_LEADER"
           ? "DEPUTY_LEADER"
-          : "MEMBER";
+          : "LEADER"
+        : input.role === "DEPUTY_INSPECTOR"
+          ? "LEADER"
+          : input.role === "TEAM_DEPUTY"
+            ? "DEPUTY_LEADER"
+            : "MEMBER";
 
     if (existing.rows[0]) {
       memberId = existing.rows[0].id;
@@ -780,13 +816,14 @@ export async function grantMemberAccess(
       );
     }
 
-    await tx.query(
-      `INSERT INTO team_memberships (member_id, team_id, is_primary, team_title, created_by)
-       VALUES ($1, $2, true, $3, $4)`,
-      [memberId, input.primaryTeamId, teamTitle, actor.memberId],
-    );
+    if (primaryTeamId) {
+      await tx.query(
+        `INSERT INTO team_memberships (member_id, team_id, is_primary, team_title, created_by)
+         VALUES ($1, $2, true, $3, $4)`,
+        [memberId, primaryTeamId, teamTitle, actor.memberId],
+      );
+    }
 
-    const secondaryIds = [...new Set((input.secondaryTeamIds ?? []).filter((id) => id !== input.primaryTeamId))];
     for (const secId of secondaryIds) {
       await tx.query(
         `INSERT INTO team_memberships (member_id, team_id, is_primary, team_title, created_by)
@@ -814,7 +851,7 @@ export async function grantMemberAccess(
         action: "MEMBER_ACCESS_GRANTED",
         targetType: "MEMBER",
         targetId: memberId,
-        safeDiff: { externalAccountId: identity.externalAccountId, role: input.role, primaryTeamId: input.primaryTeamId },
+        safeDiff: { externalAccountId: identity.externalAccountId, role: input.role, primaryTeamId, secondaryTeamIds: secondaryIds },
         requestId,
       },
       tx,
@@ -839,7 +876,7 @@ export async function createLocalMember(
     phone?: string;
     currentOrg?: string;
     role: MemberRole;
-    primaryTeamId: string;
+    primaryTeamId?: string | null;
     primaryTeamTitle?: TeamTitle;
     secondaryTeamIds?: string[];
   },
@@ -853,7 +890,12 @@ export async function createLocalMember(
       ? "Tổ phó Tổ chuyên môn (03.02) chỉ được tạo tài khoản Bậc 05 (Cộng tác viên) thuộc tổ mình."
       : "Chỉ Trưởng Ban Biên tập (01.01) được tạo tài khoản nội bộ từ Bậc 01.02 trở xuống.",
   );
-  if (actor.role === "TEAM_DEPUTY" && !actor.leadTeamIds.includes(input.primaryTeamId)) {
+
+  const primaryTeamId = input.primaryTeamId?.trim() || null;
+  if (!primaryTeamId && !isTeamOptionalForRole(input.role)) {
+    throw new AppError(400, "PRIMARY_TEAM_REQUIRED", "Cấp bậc này bắt buộc chọn Tổ chuyên môn chính.");
+  }
+  if (actor.role === "TEAM_DEPUTY" && (!primaryTeamId || !actor.leadTeamIds.includes(primaryTeamId))) {
     throw new AppError(403, "FORBIDDEN", "Tổ phó (03.02) chỉ được tạo tài khoản Bậc 05 vào tổ mình phụ trách.");
   }
 
@@ -874,12 +916,16 @@ export async function createLocalMember(
   }
 
   return withTransaction(async (tx) => {
-    const teamCheck = await tx.query<{ id: string }>(
-      "SELECT id FROM teams WHERE id = $1 AND active = true",
-      [input.primaryTeamId],
-    );
-    if (!teamCheck.rows[0]) {
-      throw new AppError(400, "INVALID_TEAM", "Tổ chuyên môn chính không tồn tại hoặc đã ngừng hoạt động.");
+    const secondaryIds = [...new Set((input.secondaryTeamIds ?? []).filter((id) => id && id !== primaryTeamId))];
+    const allTeamIdsToVerify = [...new Set([...(primaryTeamId ? [primaryTeamId] : []), ...secondaryIds])];
+    if (allTeamIdsToVerify.length > 0) {
+      const teamCheck = await tx.query<{ id: string }>(
+        "SELECT id FROM teams WHERE id = ANY($1::uuid[]) AND active = true",
+        [allTeamIdsToVerify],
+      );
+      if (teamCheck.rows.length !== allTeamIdsToVerify.length) {
+        throw new AppError(400, "INVALID_TEAM", "Tổ chuyên môn được chọn không tồn tại hoặc đã ngừng hoạt động.");
+      }
     }
 
     const dup = await tx.query<{ id: string }>(
@@ -917,11 +963,15 @@ export async function createLocalMember(
     const memberCode = `BBT-${String(maxSeq + 1).padStart(3, "0")}`;
     const externalId = `local:${normalizedUsername}`;
     const teamTitle: TeamTitle =
-      input.role === "TEAM_LEAD" || input.role === "DEPUTY_INSPECTOR"
-        ? "LEADER"
-        : input.role === "TEAM_DEPUTY"
+      input.role === "TEAM_LEAD"
+        ? input.primaryTeamTitle === "DEPUTY_LEADER"
           ? "DEPUTY_LEADER"
-          : "MEMBER";
+          : "LEADER"
+        : input.role === "DEPUTY_INSPECTOR"
+          ? "LEADER"
+          : input.role === "TEAM_DEPUTY"
+            ? "DEPUTY_LEADER"
+            : "MEMBER";
 
     const inserted = await tx.query<{ id: string }>(
       `INSERT INTO members (
@@ -957,13 +1007,14 @@ export async function createLocalMember(
       [memberId, input.role, actor.memberId],
     );
 
-    await tx.query(
-      `INSERT INTO team_memberships (member_id, team_id, is_primary, team_title, created_by)
-       VALUES ($1, $2, true, $3, $4)`,
-      [memberId, input.primaryTeamId, teamTitle, actor.memberId],
-    );
+    if (primaryTeamId) {
+      await tx.query(
+        `INSERT INTO team_memberships (member_id, team_id, is_primary, team_title, created_by)
+         VALUES ($1, $2, true, $3, $4)`,
+        [memberId, primaryTeamId, teamTitle, actor.memberId],
+      );
+    }
 
-    const secondaryIds = [...new Set((input.secondaryTeamIds ?? []).filter((id) => id !== input.primaryTeamId))];
     for (const secId of secondaryIds) {
       await tx.query(
         `INSERT INTO team_memberships (member_id, team_id, is_primary, team_title, created_by)
@@ -991,7 +1042,7 @@ export async function createLocalMember(
         action: "LOCAL_MEMBER_CREATED",
         targetType: "MEMBER",
         targetId: memberId,
-        safeDiff: { memberCode, username: normalizedUsername, role: input.role, primaryTeamId: input.primaryTeamId },
+        safeDiff: { memberCode, username: normalizedUsername, role: input.role, primaryTeamId, secondaryTeamIds: secondaryIds },
         requestId,
       },
       tx,
@@ -1243,7 +1294,18 @@ export async function updateMemberProfile(
 
   await withTransaction(async (tx) => {
     const current = await tx.query<Record<string, unknown>>(
-      "SELECT * FROM member_profiles WHERE member_id = $1",
+      `SELECT member_id, full_name, avatar_file_id,
+              to_char(dob, 'YYYY-MM-DD') AS dob,
+              birthplace, hometown, email, phone, social_links, current_org,
+              is_union_member,
+              to_char(union_joined_on, 'YYYY-MM-DD') AS union_joined_on,
+              is_party_member,
+              to_char(party_probationary_on, 'YYYY-MM-DD') AS party_probationary_on,
+              to_char(party_official_on, 'YYYY-MM-DD') AS party_official_on,
+              youth_union_position, education, academic_achievements, youth_achievements,
+              to_char(joined_on, 'YYYY-MM-DD') AS joined_on,
+              profile_complete_at, updated_at
+       FROM member_profiles WHERE member_id = $1`,
       [targetMemberId],
     );
     const cur = current.rows[0] ?? {};
@@ -1491,7 +1553,7 @@ export async function updateMemberActivityStatus(
   return getMemberDetail(actor, targetMemberId);
 }
 
-/** Cập nhật phân tổ (1 tổ chính + nhiều tổ phụ) trong transaction */
+/** Cập nhật phân tổ (chuyển tổ chính / thêm-bỏ tổ phụ; cho phép không chọn tổ đối với 01.01, 01.02, 02.02, 06) */
 export async function updateMemberTeams(
   actor: AuthActor,
   targetMemberId: string,
@@ -1500,17 +1562,50 @@ export async function updateMemberTeams(
 ) {
   requirePermission(actor, "team.manage", {}, "Chỉ Trưởng Ban (01.01) hoặc Phó Ban (02) mới được điều chỉnh tổ chuyên môn.");
 
-  const primaries = memberships.filter((m) => m.isPrimary);
-  if (primaries.length !== 1) {
-    throw new AppError(400, "INVALID_PRIMARY_TEAM", "Mỗi thành viên phải có đúng 01 tổ chính.");
+  const target = await queryOne<{ id: string; role: MemberRole }>(
+    "SELECT id, role FROM members WHERE id = $1 AND archived_at IS NULL",
+    [targetMemberId],
+  );
+  if (!target) {
+    throw new AppError(404, "MEMBER_NOT_FOUND", "Không tìm thấy thành viên.");
+  }
+
+  // Loại bỏ tổ trùng teamId
+  const seen = new Set<string>();
+  const deduped: { teamId: string; isPrimary: boolean; teamTitle: TeamTitle }[] = [];
+  for (const m of memberships) {
+    if (seen.has(m.teamId)) {
+      throw new AppError(400, "DUPLICATE_TEAM", "Một tổ chuyên môn không thể xuất hiện hai lần cho cùng thành viên.");
+    }
+    seen.add(m.teamId);
+    deduped.push(m);
+  }
+
+  const primaries = deduped.filter((m) => m.isPrimary);
+  if (primaries.length > 1) {
+    throw new AppError(400, "INVALID_PRIMARY_TEAM", "Mỗi thành viên chỉ được có tối đa 01 tổ chính.");
+  }
+  if (primaries.length === 0 && !isTeamOptionalForRole(target.role)) {
+    throw new AppError(400, "INVALID_PRIMARY_TEAM", "Thành viên cấp bậc này phải có đúng 01 tổ chuyên môn chính.");
   }
 
   await withTransaction(async (tx) => {
+    if (deduped.length > 0) {
+      const teamIds = deduped.map((m) => m.teamId);
+      const validTeams = await tx.query<{ id: string }>(
+        `SELECT id FROM teams WHERE id = ANY($1::uuid[]) AND active = true`,
+        [teamIds],
+      );
+      if (validTeams.rows.length !== teamIds.length) {
+        throw new AppError(400, "INVALID_TEAM", "Một số tổ chuyên môn không tồn tại hoặc đã ngừng hoạt động.");
+      }
+    }
+
     await tx.query(
       `UPDATE team_memberships SET effective_to = now() WHERE member_id = $1 AND effective_to IS NULL`,
       [targetMemberId],
     );
-    for (const item of memberships) {
+    for (const item of deduped) {
       await tx.query(
         `INSERT INTO team_memberships (member_id, team_id, is_primary, team_title, created_by)
          VALUES ($1, $2, $3, $4, $5)`,
@@ -1523,7 +1618,7 @@ export async function updateMemberTeams(
         action: "MEMBER_TEAMS_UPDATED",
         targetType: "MEMBER",
         targetId: targetMemberId,
-        safeDiff: { memberships },
+        safeDiff: { memberships: deduped },
         requestId,
       },
       tx,

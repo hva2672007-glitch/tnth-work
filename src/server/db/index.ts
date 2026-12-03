@@ -1,9 +1,13 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { Pool, type PoolClient, type QueryResultRow } from "pg";
+import { Pool, types, type PoolClient, type QueryResultRow } from "pg";
 import type { PGlite } from "@electric-sql/pglite";
 import { getConfig } from "@/server/config";
 import { bootstrapPreviewPglite } from "@/server/db/preview-bootstrap";
+
+// Giữ nguyên cột kiểu DATE (OID 1082) dưới dạng chuỗi 'YYYY-MM-DD', tránh lệch -1 ngày khi TZ=Asia/Ho_Chi_Minh
+const PG_DATE_OID = 1082;
+types.setTypeParser(PG_DATE_OID, (val: string) => val);
 
 export interface DbClient {
   query<T extends QueryResultRow = QueryResultRow>(
@@ -37,12 +41,13 @@ async function getPglite(url: string): Promise<PGlite> {
     const { PGlite: PGliteCtor } = await import("@electric-sql/pglite");
     const target = url.slice("pglite://".length);
     let instance: PGlite;
+    const pgliteOptions = { parsers: { [PG_DATE_OID]: (val: string) => val } };
     if (target === "memory" || target === ":memory:" || target === "") {
-      instance = new PGliteCtor();
+      instance = new PGliteCtor(pgliteOptions);
     } else {
       const resolved = path.isAbsolute(target) ? target : path.resolve(process.cwd(), target);
       mkdirSync(path.dirname(resolved), { recursive: true });
-      instance = new PGliteCtor(resolved);
+      instance = new PGliteCtor(resolved, pgliteOptions);
     }
     await instance.waitReady;
     if (getConfig().appEnv === "preview") {

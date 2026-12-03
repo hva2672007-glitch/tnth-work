@@ -47,12 +47,20 @@ export function parseEducationRecord(rec: { period?: string; school?: string; ma
     fromYear = vnMatch[1].trim();
     toYear = vnMatch[2].trim();
   } else {
-    const dashMatch = period.match(/^([^\-–—]+)\s*[\-–—]\s*(.+)$/);
-    if (dashMatch) {
-      fromYear = dashMatch[1].trim();
-      toYear = dashMatch[2].trim();
+    const fromOnlyMatch = period.match(/^Từ\s+(.+)$/i);
+    const toOnlyMatch = period.match(/^Đến\s+(.+)$/i);
+    if (fromOnlyMatch) {
+      fromYear = fromOnlyMatch[1].trim();
+    } else if (toOnlyMatch) {
+      toYear = toOnlyMatch[1].trim();
     } else {
-      fromYear = period;
+      const dashMatch = period.match(/^([^\-–—]+)\s*[\-–—]\s*(.+)$/);
+      if (dashMatch) {
+        fromYear = dashMatch[1].trim();
+        toYear = dashMatch[2].trim();
+      } else {
+        fromYear = period;
+      }
     }
   }
   return {

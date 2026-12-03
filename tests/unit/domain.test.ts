@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { can, canAssignToMember, canChangeMemberRole } from "@/server/authorization/policy";
 import type { AuthActor } from "@/server/auth/session";
-import { suggestUrgency } from "@/lib/constants";
+import { isTeamOptionalForRole, suggestUrgency } from "@/lib/constants";
 import { classifyTimeliness, computeNextOccurrence } from "@/lib/date";
 import { computeKpiFromAssignments } from "@/server/reports/kpi";
 import { assertNoDependencyCycle } from "@/server/missions/workflow";
@@ -308,5 +308,28 @@ describe("Đồ thị phụ thuộc, Đồng xác nhận, Excel & Bảo mật t�
     expect(journalLine).toBe(
       'Bài đăng tạp chí chuyên ngành: "Chuyển đổi số giáo dục", Vai trò: Tác giả chính, đăng trên Tạp chí Giáo dục (Số 12), năm 2026',
     );
+
+    // Kiểm tra round-trip giai đoạn học tập chỉ có "Từ ..." hoặc "Đến ..." không bị lặp chữ
+    expect(parseEducationRecord({ period: "Từ 2021", school: "ĐH Bách khoa", major: "" })).toEqual({
+      fromYear: "2021",
+      toYear: "",
+      place: "ĐH Bách khoa",
+      detail: "",
+    });
+    expect(parseEducationRecord({ period: "Đến 2025", school: "THPT Chuyên", major: "" })).toEqual({
+      fromYear: "",
+      toYear: "2025",
+      place: "THPT Chuyên",
+      detail: "",
+    });
+
+    // Kiểm tra cấp bậc cấp Ban (01.01, 01.02, 02.02, 06) không bắt buộc chọn tổ
+    expect(isTeamOptionalForRole("HEAD")).toBe(true);
+    expect(isTeamOptionalForRole("ACTING_HEAD")).toBe(true);
+    expect(isTeamOptionalForRole("DEPUTY")).toBe(true);
+    expect(isTeamOptionalForRole("OBSERVER")).toBe(true);
+    expect(isTeamOptionalForRole("DEPUTY_INSPECTOR")).toBe(false);
+    expect(isTeamOptionalForRole("TEAM_LEAD")).toBe(false);
+    expect(isTeamOptionalForRole("MEMBER")).toBe(false);
   });
 });

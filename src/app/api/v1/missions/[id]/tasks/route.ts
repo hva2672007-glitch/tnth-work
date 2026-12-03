@@ -17,6 +17,7 @@ const AddTaskSchema = z.object({
   submissionMode: z.enum(["INDIVIDUAL", "SHARED"]).optional(),
   weight: z.number().positive().max(20).optional(),
   deadline: z.string().min(1, "Bắt buộc nhập deadline task."),
+  predecessorTaskIds: z.array(z.string().uuid()).optional(),
 });
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
