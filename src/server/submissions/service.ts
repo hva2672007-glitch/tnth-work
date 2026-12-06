@@ -1,12 +1,12 @@
 import { query, queryOne, withTransaction } from "@/server/db";
 import type { AuthActor } from "@/server/auth/session";
-import { can, isBoardLeadership, isCouncilRole, requirePermission } from "@/server/authorization/policy";
+import { can, canAccessArchiveBlock, isBoardLeadership, isCouncilRole, requirePermission } from "@/server/authorization/policy";
 import { recomputeMissionStatus, recomputeTaskStatus } from "@/server/missions/workflow";
 import { writeActivity, writeAudit } from "@/server/audit/service";
 import { createNotifications } from "@/server/notifications/service";
 import { AppError } from "@/server/errors";
 import { classifyTimeliness } from "@/lib/date";
-import { MAX_REVISION_RETURNS, type SubmissionMode } from "@/lib/constants";
+import { MAX_REVISION_RETURNS, type ArchiveBlock, type MeetingType, type SubmissionMode } from "@/lib/constants";
 
 function validateHttpUrl(url: string): string {
   const trimmed = url.trim();
@@ -726,7 +726,22 @@ export async function assertCanAccessFile(actor: AuthActor, fileId: string) {
   }>(`SELECT * FROM files WHERE id = $1 AND state = 'ACTIVE'`, [fileId]);
   if (!file) throw new AppError(404, "FILE_NOT_FOUND", "Không tìm thấy tệp.");
 
-  // Bậc 06 (OBSERVER - Chuyên viên TW Đoàn): CHỈ được tải sản phẩm CUỐI CÙNG (APPROVED) của nhiệm vụ ĐÃ HOÀN THÀNH
+  // Tệp đính kèm trong nhóm chat nội bộ: CHỈ thành viên của nhóm chat chứa tin nhắn đó (kể cả Bậc 06 nếu có mặt trong nhóm)
+  if (file.purpose === "CHAT_ATTACHMENT") {
+    if (file.uploader_id === actor.memberId) return file;
+    const inChat = await queryOne<{ group_id: string }>(
+      `SELECT cm.group_id
+       FROM chat_messages cm
+       JOIN chat_group_members cgm ON cgm.group_id = cm.group_id AND cgm.member_id = $2
+       WHERE cm.file_ids @> $1::jsonb AND cm.deleted_at IS NULL
+       LIMIT 1`,
+      [JSON.stringify([fileId]), actor.memberId],
+    );
+    if (inChat) return file;
+    throw new AppError(403, "FILE_ACCESS_DENIED", "Chỉ thành viên trong nhóm chat chứa tệp này mới được truy cập.");
+  }
+
+  // Bậc 06 (OBSERVER - Chuyên viên TW Đoàn): ngoài tệp chat trong nhóm của mình, CHỈ được tải sản phẩm CUỐI CÙNG (APPROVED) của nhiệm vụ ĐÃ HOÀN THÀNH
   if (actor.role === "OBSERVER") {
     const okObs = await queryOne<{ id: string }>(
       `SELECT m.id
@@ -741,6 +756,57 @@ export async function assertCanAccessFile(actor: AuthActor, fileId: string) {
     );
     if (okObs) return file;
     throw new AppError(403, "FILE_ACCESS_DENIED", "Tài khoản Bậc 06 chỉ được tải sản phẩm cuối cùng của nhiệm vụ đã hoàn thành.");
+  }
+
+  // Kho tài liệu lưu trữ nội bộ: kiểm tra đúng quyền truy cập theo khối tài liệu (Mật / Tuyệt mật / HĐĐH / Chung)
+  if (file.purpose === "DOCUMENT_ARCHIVE") {
+    const docs = await query<{ block: ArchiveBlock }>(
+      `SELECT block FROM archive_documents WHERE active = true AND file_ids @> $1::jsonb`,
+      [JSON.stringify([fileId])],
+    );
+    if (docs.length === 0) {
+      if (file.uploader_id === actor.memberId) return file;
+      throw new AppError(403, "FILE_ACCESS_DENIED", "Bạn không có quyền truy cập tài liệu lưu trữ này.");
+    }
+    if (docs.some((d) => canAccessArchiveBlock(actor.role, d.block))) {
+      return file;
+    }
+    throw new AppError(403, "FILE_ACCESS_DENIED", "Cấp bậc của bạn không được phép truy cập khối tài liệu lưu trữ này.");
+  }
+
+  // Biên bản cuộc họp (PDF): thành viên tham dự cuộc họp hoặc người có quyền xem khối Kho tài liệu tương ứng
+  if (file.purpose === "MEETING_MINUTES") {
+    const mt = await queryOne<{ id: string; meeting_type: MeetingType }>(
+      `SELECT id, meeting_type FROM meetings WHERE minutes_file_id = $1 LIMIT 1`,
+      [fileId],
+    );
+    if (!mt) {
+      if (file.uploader_id === actor.memberId) return file;
+      throw new AppError(403, "FILE_ACCESS_DENIED", "Không tìm thấy cuộc họp gắn với biên bản này.");
+    }
+    const targetBlock: ArchiveBlock = mt.meeting_type === "COUNCIL" ? "COUNCIL_MINUTES" : "GENERAL_MINUTES";
+    if (canAccessArchiveBlock(actor.role, targetBlock)) return file;
+    const isPart = await queryOne<{ member_id: string }>(
+      `SELECT member_id FROM meeting_participants WHERE meeting_id = $1 AND member_id = $2`,
+      [mt.id, actor.memberId],
+    );
+    if (isPart) return file;
+    throw new AppError(403, "FILE_ACCESS_DENIED", "Bạn không có quyền xem biên bản cuộc họp này.");
+  }
+
+  // Tài liệu đính kèm cuộc họp: Ban lãnh đạo, người tạo lịch hoặc người có trong danh sách tham dự
+  if (file.purpose === "MEETING_ATTACHMENT") {
+    if (isBoardLeadership(actor.role) || file.uploader_id === actor.memberId) return file;
+    const mtPart = await queryOne<{ id: string }>(
+      `SELECT mt.id
+       FROM meetings mt
+       JOIN meeting_participants mp ON mp.meeting_id = mt.id AND mp.member_id = $2
+       WHERE mt.attachment_file_ids @> $1::jsonb
+       LIMIT 1`,
+      [JSON.stringify([fileId]), actor.memberId],
+    );
+    if (mtPart) return file;
+    throw new AppError(403, "FILE_ACCESS_DENIED", "Chỉ thành phần tham dự cuộc họp mới được tải tài liệu đính kèm này.");
   }
 
   // Người upload luôn xem được file của mình (ngoại trừ phiếu ghi nhận thái độ bị ẩn sau khi gửi đối với 02.02/03/04!)

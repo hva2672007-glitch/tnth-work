@@ -2,9 +2,10 @@ import { query, queryOne, withTransaction, type DbClient } from "@/server/db";
 import type { AuthActor } from "@/server/auth/session";
 import { can, isBoardLeadership, requirePermission } from "@/server/authorization/policy";
 import { writeAudit } from "@/server/audit/service";
+import { createArchiveDocumentInTx } from "@/server/archive/service";
 import { createNotifications } from "@/server/notifications/service";
 import { AppError } from "@/server/errors";
-import type { MemberRole } from "@/lib/constants";
+import type { ArchiveBlock, ConfidentialityLevel, MemberRole } from "@/lib/constants";
 
 export type CouncilItemType = "PERSONNEL_DOSSIER" | "GENERAL_DOCUMENT";
 export type CouncilItemStatus = "OPEN_FOR_OPINION" | "RED_ALERT" | "AWAITING_MEETING" | "COMPLETED";
@@ -908,12 +909,12 @@ export async function submitCouncilOpinion(
   });
 }
 
-/** Bước 03: Trưởng Ban (01.01) hoặc Phó Trưởng Ban kiêm Tổ trưởng Tổ Thẩm tra (02.01) chốt kết luận cuộc họp & lưu trữ vĩnh viễn */
+/** Bước 03: Trưởng Ban (01.01) hoặc Phó Trưởng Ban kiêm Tổ trưởng Tổ Thẩm tra (02.01) chốt kết luận cuộc họp & lưu trữ vĩnh viễn vào Kho tài liệu */
 export async function concludeCouncilItem(
   actor: AuthActor,
   itemId: string,
   meetingConclusion: string,
-  requestId?: string,
+  optionsOrRequestId?: string | { archiveClassification?: "NONE" | "CONFIDENTIAL" | "TOP_SECRET"; requestId?: string },
 ) {
   requirePermission(
     actor,
@@ -927,9 +928,23 @@ export async function concludeCouncilItem(
     throw new AppError(400, "CONCLUSION_REQUIRED", "Vui lòng nhập đầy đủ nội dung kết luận cuộc họp.");
   }
 
+  const requestId = typeof optionsOrRequestId === "string" ? optionsOrRequestId : optionsOrRequestId?.requestId;
+  const requestedClassification = typeof optionsOrRequestId === "object" ? optionsOrRequestId?.archiveClassification : undefined;
+
   return withTransaction(async (tx) => {
-    const itemRes = await tx.query<{ id: string; code: string; title: string; status: CouncilItemStatus }>(
-      `SELECT id, code, title, status FROM council_items WHERE id = $1`,
+    const itemRes = await tx.query<{
+      id: string;
+      code: string;
+      item_type: CouncilItemType;
+      title: string;
+      description: string;
+      inspector_proposal: string;
+      links: unknown;
+      file_ids: unknown;
+      status: CouncilItemStatus;
+    }>(
+      `SELECT id, code, item_type, title, description, inspector_proposal, links, file_ids, status
+       FROM council_items WHERE id = $1`,
       [itemId],
     );
     const item = itemRes.rows[0];
@@ -938,16 +953,55 @@ export async function concludeCouncilItem(
       throw new AppError(409, "ALREADY_COMPLETED", "Hồ sơ này đã được chốt kết luận và lưu trữ.");
     }
 
+    const archiveClassification: "NONE" | "CONFIDENTIAL" | "TOP_SECRET" =
+      requestedClassification ?? (item.item_type === "PERSONNEL_DOSSIER" ? "TOP_SECRET" : "NONE");
+
     await tx.query(
       `UPDATE council_items
        SET status = 'COMPLETED',
            locked_at = COALESCE(locked_at, now()),
            meeting_conclusion = $1,
-           concluded_by = $2,
+           archive_classification = $2,
+           concluded_by = $3,
            concluded_at = now(),
            updated_at = now()
-       WHERE id = $3`,
-      [cleanConclusion, actor.memberId, itemId],
+       WHERE id = $4`,
+      [cleanConclusion, archiveClassification, actor.memberId, itemId],
+    );
+
+    const archiveBlock: ArchiveBlock =
+      archiveClassification === "TOP_SECRET"
+        ? "TOP_SECRET"
+        : archiveClassification === "CONFIDENTIAL"
+          ? "CONFIDENTIAL"
+          : "COUNCIL_MINUTES";
+    const securityStamp: ConfidentialityLevel =
+      archiveClassification === "TOP_SECRET"
+        ? "TOP_SECRET"
+        : archiveClassification === "CONFIDENTIAL"
+          ? "CONFIDENTIAL"
+          : "NORMAL";
+
+    const archiveDoc = await createArchiveDocumentInTx(
+      tx,
+      actor.memberId,
+      {
+        block: archiveBlock,
+        title: `${item.item_type === "PERSONNEL_DOSSIER" ? "Kết luận hồ sơ nhân sự" : "Kết luận tài liệu HĐĐH"}: ${item.title} (${item.code})`,
+        description: [
+          item.description ? `Nội dung trình: ${item.description}` : "",
+          item.inspector_proposal ? `Đề xuất Tổ Thẩm tra: ${item.inspector_proposal}` : "",
+          `Kết luận cuộc họp HĐĐH: ${cleanConclusion}`,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        securityStamp,
+        sourceType: "COUNCIL_ITEM",
+        sourceId: item.id,
+        links: Array.isArray(item.links) ? (item.links as Array<{ label: string; url: string }>) : [],
+        fileIds: Array.isArray(item.file_ids) ? (item.file_ids as string[]) : [],
+      },
+      requestId,
     );
 
     const councilMembers = await getActiveCouncilMembers(tx);
@@ -958,7 +1012,7 @@ export async function concludeCouncilItem(
         targetType: "COUNCIL_ITEM",
         targetId: itemId,
         title: `Đã chốt kết luận HĐĐH: ${item.code}`,
-        message: `${actor.displayName} đã cập nhật kết luận cuộc họp và lưu trữ hồ sơ "${item.title}".`,
+        message: `${actor.displayName} đã cập nhật kết luận cuộc họp và lưu trữ hồ sơ "${item.title}" vào Kho tài liệu (${archiveDoc.code}).`,
         link: `/council?item=${itemId}`,
       },
       tx,
@@ -970,12 +1024,18 @@ export async function concludeCouncilItem(
         action: "COUNCIL_ITEM_CONCLUDED",
         targetType: "COUNCIL_ITEM",
         targetId: itemId,
-        safeDiff: { code: item.code },
+        safeDiff: { code: item.code, archiveClassification, archiveDocId: archiveDoc.id },
         requestId,
       },
       tx,
     );
 
-    return { id: itemId, status: "COMPLETED" as const };
+    return {
+      id: itemId,
+      status: "COMPLETED" as const,
+      archiveClassification,
+      archiveDocId: archiveDoc.id,
+      archiveCode: archiveDoc.code,
+    };
   });
 }

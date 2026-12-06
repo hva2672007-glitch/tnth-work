@@ -30,6 +30,7 @@ export interface KpiBonusBreakdown {
   councilConclusions: number;
   metricPoints: number;
   initiativePoints: number;
+  meetingMinutesOntime: number;
   totalBonusEligible: number;
   totalBonusCompleted: number;
   totalBonusOntime: number;
@@ -79,6 +80,7 @@ const EMPTY_BONUS: KpiBonusBreakdown = {
   councilConclusions: 0,
   metricPoints: 0,
   initiativePoints: 0,
+  meetingMinutesOntime: 0,
   totalBonusEligible: 0,
   totalBonusCompleted: 0,
   totalBonusOntime: 0,
@@ -484,7 +486,7 @@ export async function getKpiReport(
   const nextMonthDateStr =
     pm === 12 ? `${py + 1}-01-01` : `${py}-${String(pm + 1).padStart(2, "0")}-01`;
 
-  const [conductRows, councilSubRows, councilOpRows, councilConcRows, metricRows, initiativeRows] =
+  const [conductRows, councilSubRows, councilOpRows, councilConcRows, metricRows, initiativeRows, meetingMinutesRows] =
     memberIds.length > 0
       ? await Promise.all([
           query<{ member_id: string; c: string | number }>(
@@ -535,8 +537,20 @@ export async function getKpiReport(
              GROUP BY ip.member_id`,
             [memberIds, startIso, endIso],
           ),
+          query<{ member_id: string; c: string | number }>(
+            `SELECT mt.minutes_uploaded_by AS member_id, count(*) AS c
+             FROM meetings mt
+             JOIN members m ON m.id = mt.minutes_uploaded_by
+             WHERE mt.status = 'COMPLETED'
+               AND mt.minutes_on_time = true
+               AND mt.minutes_uploaded_by = ANY($1::uuid[])
+               AND m.role IN ('CHIEF_SECRETARY', 'DEPUTY_SECRETARY')
+               AND mt.minutes_uploaded_at >= $2 AND mt.minutes_uploaded_at < $3
+             GROUP BY mt.minutes_uploaded_by`,
+            [memberIds, startIso, endIso],
+          ),
         ])
-      : [[], [], [], [], [], []];
+      : [[], [], [], [], [], [], []];
 
   const bonusMap = new Map<string, KpiBonusBreakdown>();
   const ensureBonus = (mid: string) => {
@@ -557,15 +571,28 @@ export async function getKpiReport(
   for (const r of councilConcRows) ensureBonus(r.member_id).councilConclusions = Number(r.c);
   for (const r of metricRows) ensureBonus(r.member_id).metricPoints = Math.round(Number(r.pts) * 100) / 100;
   for (const r of initiativeRows) ensureBonus(r.member_id).initiativePoints = Math.round(Number(r.pts) * 100) / 100;
+  for (const r of meetingMinutesRows) ensureBonus(r.member_id).meetingMinutesOntime = Number(r.c);
 
   for (const b of bonusMap.values()) {
     const round2 = (v: number) => Math.round(v * 100) / 100;
     b.totalBonusEligible = round2(
-      b.conductReports + b.councilSubmissions + b.councilOpinions + b.councilConclusions + b.metricPoints + b.initiativePoints,
+      b.conductReports +
+        b.councilSubmissions +
+        b.councilOpinions +
+        b.councilConclusions +
+        b.metricPoints +
+        b.initiativePoints +
+        b.meetingMinutesOntime,
     );
     b.totalBonusCompleted = b.totalBonusEligible;
     b.totalBonusOntime = round2(
-      b.conductReports + b.councilSubmissions + b.councilOpinionsOntime + b.councilConclusions + b.metricPoints + b.initiativePoints,
+      b.conductReports +
+        b.councilSubmissions +
+        b.councilOpinionsOntime +
+        b.councilConclusions +
+        b.metricPoints +
+        b.initiativePoints +
+        b.meetingMinutesOntime,
     );
   }
 

@@ -22,6 +22,8 @@ const CreateLocalMemberSchema = z.object({
     "MEMBER",
     "COLLABORATOR",
     "OBSERVER",
+    "CHIEF_SECRETARY",
+    "DEPUTY_SECRETARY",
   ]),
   primaryTeamId: z.string().uuid("Chọn tổ chuyên môn chính hợp lệ.").nullable().optional().or(z.literal("")),
   primaryTeamTitle: z.enum(["MEMBER", "LEADER", "DEPUTY_LEADER"]).optional(),

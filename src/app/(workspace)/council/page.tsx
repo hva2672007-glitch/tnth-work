@@ -174,6 +174,7 @@ function CouncilContent() {
 
   // Form kết luận cuộc họp (01.01 / 02.01)
   const [conclusionText, setConclusionText] = useState("");
+  const [archiveClass, setArchiveClass] = useState<"NONE" | "CONFIDENTIAL" | "TOP_SECRET">("NONE");
 
   // Form gửi phiếu ghi nhận thái độ
   const [cSubjectId, setCSubjectId] = useState("");
@@ -206,6 +207,7 @@ function CouncilContent() {
     try {
       const d = await apiFetch<CouncilDetail>(`/api/v1/council/${id}`);
       setDetail(d);
+      setArchiveClass(d.itemType === "PERSONNEL_DOSSIER" ? "TOP_SECRET" : "NONE");
       if (d.myOpinion) {
         setOpChoice(d.myOpinion.choice);
         setOpText(d.myOpinion.opinionText);
@@ -341,12 +343,17 @@ function CouncilContent() {
     setError(null);
     setNotice(null);
     try {
-      await apiFetch(`/api/v1/council/${detail.id}/conclude`, {
+      const res = await apiFetch<{ archiveCode?: string }>(`/api/v1/council/${detail.id}/conclude`, {
         method: "POST",
-        body: JSON.stringify({ meetingConclusion: conclusionText.trim() }),
+        body: JSON.stringify({
+          meetingConclusion: conclusionText.trim(),
+          archiveClassification: archiveClass,
+        }),
       });
       setConclusionText("");
-      setNotice("Đã chốt kết luận cuộc họp Hội đồng điều hành (+1 điểm KPI) và lưu trữ vĩnh viễn hồ sơ.");
+      setNotice(
+        `Đã chốt kết luận cuộc họp Hội đồng điều hành (+1 điểm KPI) và tự động lưu trữ vào Kho tài liệu${res.archiveCode ? ` (${res.archiveCode})` : ""}.`,
+      );
       await loadCouncil();
       await loadDetail(detail.id);
     } catch (err) {
@@ -864,6 +871,18 @@ function CouncilContent() {
                           placeholder="Ghi rõ quyết nghị/kết luận cuối cùng sau cuộc họp Hội đồng điều hành..."
                           className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                         />
+                        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+                          <label className="text-xs font-semibold text-emerald-950">Đóng dấu &amp; phân loại lưu Kho tài liệu:</label>
+                          <select
+                            value={archiveClass}
+                            onChange={(e) => setArchiveClass(e.target.value as "NONE" | "CONFIDENTIAL" | "TOP_SECRET")}
+                            className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+                          >
+                            <option value="NONE">Không đóng dấu mật → Biên bản &amp; tài liệu HĐĐH</option>
+                            <option value="CONFIDENTIAL">Đóng dấu MẬT → Khối Tài liệu Mật</option>
+                            <option value="TOP_SECRET">Đóng dấu TUYỆT MẬT → Khối Tài liệu Tuyệt mật</option>
+                          </select>
+                        </div>
                         <button
                           type="button"
                           disabled={busy || conclusionText.trim().length < 5}

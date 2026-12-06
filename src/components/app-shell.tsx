@@ -4,15 +4,18 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Archive,
   BarChart3,
   Bell,
   BookOpenCheck,
   Briefcase,
+  Calendar,
   CheckSquare,
   LayoutDashboard,
   Lightbulb,
   LogOut,
   Menu,
+  MessageCircle,
   Palette,
   Scale,
   Settings,
@@ -61,6 +64,14 @@ export interface SessionCapabilities {
   canReviewInitiative?: boolean;
   canViewGraphics?: boolean;
   canManageGraphics?: boolean;
+  canViewArchive?: boolean;
+  canManageArchive?: boolean;
+  canViewMeetings?: boolean;
+  canCreateMeeting?: boolean;
+  canCreateAllMeetingTypes?: boolean;
+  canAccessChat?: boolean;
+  canCreateChatGroup?: boolean;
+  isSecretary?: boolean;
   isObserver?: boolean;
 }
 
@@ -115,6 +126,26 @@ const NAV_ITEMS: NavItemDef[] = [
     label: "Việc của tôi",
     icon: CheckSquare,
     match: (p: string) => p.startsWith("/my-work"),
+    visible: (a) => a.role !== "OBSERVER",
+  },
+  {
+    href: "/meetings",
+    label: "Lịch họp",
+    icon: Calendar,
+    match: (p: string) => p.startsWith("/meetings"),
+    visible: (a) => a.role !== "OBSERVER",
+  },
+  {
+    href: "/chat",
+    label: "Nhóm chat",
+    icon: MessageCircle,
+    match: (p: string) => p.startsWith("/chat"),
+  },
+  {
+    href: "/archive",
+    label: "Kho tài liệu",
+    icon: Archive,
+    match: (p: string) => p.startsWith("/archive"),
     visible: (a) => a.role !== "OBSERVER",
   },
   {

@@ -1,6 +1,6 @@
 import type { AuthActor } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
-import type { MemberRole } from "@/lib/constants";
+import type { ArchiveBlock, MeetingType, MemberRole } from "@/lib/constants";
 
 export type PolicyAction =
   | "member.directory.view"
@@ -35,7 +35,14 @@ export type PolicyAction =
   | "initiative.submit"
   | "initiative.review"
   | "graphics.view"
-  | "graphics.manage";
+  | "graphics.manage"
+  | "archive.view"
+  | "archive.manage"
+  | "meeting.view"
+  | "meeting.create"
+  | "meeting.minutes.upload"
+  | "chat.access"
+  | "chat.create_group";
 
 export interface PolicyResource {
   targetMemberId?: string;
@@ -51,6 +58,9 @@ export interface PolicyResource {
   taskReviewerId?: string | null;
   grantRole?: MemberRole;
   newRole?: MemberRole;
+  archiveBlock?: ArchiveBlock;
+  meetingType?: MeetingType;
+  meetingTeamId?: string | null;
 }
 
 const BOARD_ROLES: MemberRole[] = ["HEAD", "ACTING_HEAD", "DEPUTY_INSPECTOR", "DEPUTY"];
@@ -58,6 +68,35 @@ const DEPUTY_ROLES: MemberRole[] = ["DEPUTY_INSPECTOR", "DEPUTY"];
 const TEAM_LEADERSHIP_ROLES: MemberRole[] = ["TEAM_LEAD", "TEAM_DEPUTY"];
 const COUNCIL_ROLES: MemberRole[] = ["HEAD", "ACTING_HEAD", "DEPUTY_INSPECTOR", "DEPUTY", "TEAM_LEAD", "TEAM_DEPUTY"];
 const WORKER_ROLES: MemberRole[] = ["MEMBER", "COLLABORATOR"];
+const SECRETARY_ROLES: MemberRole[] = ["CHIEF_SECRETARY", "DEPUTY_SECRETARY"];
+
+export function isSecretaryRole(role: MemberRole): boolean {
+  return SECRETARY_ROLES.includes(role);
+}
+
+/** Kiểm tra quyền truy cập từng khối trong Kho tài liệu theo bảng phân quyền V3 */
+export function canAccessArchiveBlock(role: MemberRole, block: ArchiveBlock): boolean {
+  if (role === "OBSERVER") return false;
+  if (COUNCIL_ROLES.includes(role)) return true;
+  if (role === "CHIEF_SECRETARY") {
+    // Bậc 07 (Chánh Thư ký): tiếp cận tất cả tài liệu trong kho, kể cả Mật & Tuyệt mật
+    return true;
+  }
+  if (role === "DEPUTY_SECRETARY") {
+    // Bậc 08 (Phó Chánh Thư ký): chỉ tiếp cận tài liệu không phải Mật và Tuyệt mật
+    return block === "GENERAL_MINUTES";
+  }
+  if (role === "MEMBER" || role === "COLLABORATOR") {
+    return block === "GENERAL_MINUTES";
+  }
+  return false;
+}
+
+export function canUploadMeetingMinutesForType(role: MemberRole, meetingType: MeetingType): boolean {
+  if (meetingType === "COUNCIL") return role === "CHIEF_SECRETARY";
+  if (meetingType === "TEAM") return role === "DEPUTY_SECRETARY";
+  return role === "CHIEF_SECRETARY" || role === "DEPUTY_SECRETARY";
+}
 
 export function isBoardLeadership(role: MemberRole): boolean {
   return BOARD_ROLES.includes(role);
@@ -154,10 +193,13 @@ export function canChangeMemberRole(
 export function can(actor: AuthActor, action: PolicyAction, resource: PolicyResource = {}): boolean {
   if (!actor.accessEnabled || actor.activityStatus === "INACTIVE") return false;
 
-  // Bậc 06 (Ngoại lệ - Chuyên viên TW Đoàn): CHỈ được xem & tải kết quả nhiệm vụ ĐÃ HOÀN THÀNH
+  // Bậc 06 (Ngoại lệ - Chuyên viên TW Đoàn): xem & tải kết quả nhiệm vụ ĐÃ HOÀN THÀNH + nhắn tin trong nhóm chat là thành viên
   if (actor.role === "OBSERVER") {
     if (action === "mission.view") {
       return !resource.missionStatus || resource.missionStatus === "COMPLETED";
+    }
+    if (action === "chat.access") {
+      return true;
     }
     return false;
   }
@@ -353,6 +395,43 @@ export function can(actor: AuthActor, action: PolicyAction, resource: PolicyReso
 
     case "graphics.manage":
       return isManagerRole(actor.role);
+
+    // Kho tài liệu lưu trữ nội bộ (4 khối phân quyền V3)
+    case "archive.view":
+      if (resource.archiveBlock) {
+        return canAccessArchiveBlock(actor.role, resource.archiveBlock);
+      }
+      return true;
+
+    case "archive.manage":
+      return isCouncilRole(actor.role) || actor.role === "CHIEF_SECRETARY";
+
+    // Nhắc lịch họp trực tuyến
+    case "meeting.view":
+      return true; // Mọi bậc trừ OBSERVER (đã chặn ở trên)
+
+    case "meeting.create": {
+      if (isBoardLeadership(actor.role)) return true;
+      if (isTeamLeadership(actor.role)) {
+        if (!resource.meetingType) return true;
+        if (resource.meetingType !== "TEAM") return false;
+        if (resource.meetingTeamId) return actor.leadTeamIds.includes(resource.meetingTeamId);
+        return true;
+      }
+      return false;
+    }
+
+    case "meeting.minutes.upload": {
+      if (!resource.meetingType) return isSecretaryRole(actor.role);
+      return canUploadMeetingMinutesForType(actor.role, resource.meetingType);
+    }
+
+    // Nhóm chat công việc nội bộ
+    case "chat.access":
+      return true;
+
+    case "chat.create_group":
+      return isCouncilRole(actor.role);
 
     default:
       return false;

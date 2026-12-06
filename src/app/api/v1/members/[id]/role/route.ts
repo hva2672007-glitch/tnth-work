@@ -17,6 +17,8 @@ const ChangeRoleSchema = z.object({
     "MEMBER",
     "COLLABORATOR",
     "OBSERVER",
+    "CHIEF_SECRETARY",
+    "DEPUTY_SECRETARY",
   ]),
   reason: z.string().trim().min(3, "Vui lòng nhập lý do thay đổi cấp bậc (tối thiểu 3 ký tự).").max(500),
 });

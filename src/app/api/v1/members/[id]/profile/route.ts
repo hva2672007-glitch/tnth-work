@@ -22,6 +22,49 @@ const ProfilePatchSchema = z.object({
   partyProbationaryOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().or(z.literal("")).optional(),
   partyOfficialOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().or(z.literal("")).optional(),
   youthUnionPosition: z.string().max(250).optional(),
+  generalEducationLevel: z.string().max(40).optional(),
+  professionalQualification: z.string().max(200).optional(),
+  politicalTheoryLevel: z.string().max(120).optional(),
+  foreignLanguages: z
+    .array(
+      z.object({
+        kind: z.enum(["CERTIFICATE", "DEGREE"]),
+        language: z.string().max(100),
+        certificateType: z.string().max(120).optional(),
+        score: z.string().max(60).optional(),
+        level: z.string().max(60).optional(),
+        issuedPlace: z.string().max(200).optional(),
+        issuedDate: z.string().max(20).optional(),
+        certificateNumber: z.string().max(100).optional(),
+      }),
+    )
+    .max(30)
+    .optional(),
+  itCertificates: z
+    .array(
+      z.object({
+        certificateType: z.string().max(120),
+        score: z.string().max(60).optional(),
+        issuedPlace: z.string().max(200).optional(),
+        issuedDate: z.string().max(20).optional(),
+        certificateNumber: z.string().max(100).optional(),
+      }),
+    )
+    .max(30)
+    .optional(),
+  trainingCertificates: z
+    .array(
+      z.object({
+        kind: z.enum(["CHUNG_CHI", "CHUNG_NHAN"]),
+        courseName: z.string().max(250),
+        issuer: z.string().max(200).optional(),
+        issuedPlace: z.string().max(200).optional(),
+        issuedDate: z.string().max(20).optional(),
+        certificateNumber: z.string().max(100).optional(),
+      }),
+    )
+    .max(50)
+    .optional(),
   education: z.array(z.object({ period: z.string(), school: z.string(), major: z.string().optional() })).optional(),
   academicAchievements: z.string().max(6000).optional(),
   youthAchievements: z.string().max(6000).optional(),

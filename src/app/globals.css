@@ -49,3 +49,15 @@ body {
 .excel-table tbody tr:hover td {
   background: #f8fafc;
 }
+
+.chat-protected {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+@media print {
+  .chat-protected {
+    display: none !important;
+  }
+}

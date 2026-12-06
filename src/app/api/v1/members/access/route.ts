@@ -18,6 +18,8 @@ const GrantAccessSchema = z.object({
     "MEMBER",
     "COLLABORATOR",
     "OBSERVER",
+    "CHIEF_SECRETARY",
+    "DEPUTY_SECRETARY",
   ]),
   primaryTeamId: z.string().uuid().nullable().optional().or(z.literal("")),
   primaryTeamTitle: z.enum(["MEMBER", "LEADER", "DEPUTY_LEADER"]).optional(),

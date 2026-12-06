@@ -158,7 +158,10 @@ export async function listMembersDirectory(
          WHEN 'TEAM_DEPUTY' THEN 6
          WHEN 'MEMBER' THEN 7
          WHEN 'COLLABORATOR' THEN 8
-         ELSE 9
+         WHEN 'OBSERVER' THEN 9
+         WHEN 'CHIEF_SECRETARY' THEN 10
+         WHEN 'DEPUTY_SECRETARY' THEN 11
+         ELSE 12
        END,
        m.display_name ASC`,
     params,
@@ -271,6 +274,8 @@ export async function listMembersDirectory(
       "MEMBER",
       "COLLABORATOR",
       "OBSERVER",
+      "CHIEF_SECRETARY",
+      "DEPUTY_SECRETARY",
     ];
     const allowedRoleChanges = candidateRoles.filter((nr) =>
       canChangeMemberRole(actor, { targetMemberId: m.id, targetRole: m.role, targetTeamIds: teamIds }, nr),
@@ -576,6 +581,12 @@ export async function getMemberDetail(actor: AuthActor, targetMemberId: string) 
     party_probationary_on: string | null;
     party_official_on: string | null;
     youth_union_position: string;
+    general_education_level: string;
+    professional_qualification: string;
+    political_theory_level: string;
+    foreign_languages: unknown;
+    it_certificates: unknown;
+    training_certificates: unknown;
     education: unknown;
     academic_achievements: string;
     youth_achievements: string;
@@ -591,7 +602,10 @@ export async function getMemberDetail(actor: AuthActor, targetMemberId: string) 
             is_party_member,
             to_char(party_probationary_on, 'YYYY-MM-DD') AS party_probationary_on,
             to_char(party_official_on, 'YYYY-MM-DD') AS party_official_on,
-            youth_union_position, education, academic_achievements, youth_achievements,
+            youth_union_position,
+            general_education_level, professional_qualification, political_theory_level,
+            foreign_languages, it_certificates, training_certificates,
+            education, academic_achievements, youth_achievements,
             to_char(joined_on, 'YYYY-MM-DD') AS joined_on,
             profile_complete_at, updated_at
      FROM member_profiles WHERE member_id = $1`,
@@ -670,6 +684,12 @@ export async function getMemberDetail(actor: AuthActor, targetMemberId: string) 
           partyProbationaryOn: toIsoDateOnly(profile.party_probationary_on) ?? "",
           partyOfficialOn: toIsoDateOnly(profile.party_official_on) ?? "",
           youthUnionPosition: profile.youth_union_position ?? "",
+          generalEducationLevel: profile.general_education_level ?? "",
+          professionalQualification: profile.professional_qualification ?? "",
+          politicalTheoryLevel: profile.political_theory_level ?? "",
+          foreignLanguages: Array.isArray(profile.foreign_languages) ? profile.foreign_languages : [],
+          itCertificates: Array.isArray(profile.it_certificates) ? profile.it_certificates : [],
+          trainingCertificates: Array.isArray(profile.training_certificates) ? profile.training_certificates : [],
           education: Array.isArray(profile.education) ? profile.education : [],
           academicAchievements: profile.academic_achievements,
           youthAchievements: profile.youth_achievements,
@@ -746,12 +766,19 @@ export async function grantMemberAccess(
     const secondaryIds = [...new Set((input.secondaryTeamIds ?? []).filter((id) => id && id !== primaryTeamId))];
     const allTeamIdsToVerify = [...new Set([...(primaryTeamId ? [primaryTeamId] : []), ...secondaryIds])];
     if (allTeamIdsToVerify.length > 0) {
-      const teamCheck = await tx.query<{ id: string }>(
-        "SELECT id FROM teams WHERE id = ANY($1::uuid[]) AND active = true",
+      const teamCheck = await tx.query<{ id: string; code: string }>(
+        "SELECT id, code FROM teams WHERE id = ANY($1::uuid[]) AND active = true",
         [allTeamIdsToVerify],
       );
       if (teamCheck.rows.length !== allTeamIdsToVerify.length) {
         throw new AppError(400, "INVALID_TEAM", "Tổ chuyên môn được chọn không tồn tại hoặc đã ngừng hoạt động.");
+      }
+      if (input.role === "MEMBER" && teamCheck.rows.some((t) => t.code === "THAM_TRA") && allTeamIdsToVerify.length > 1) {
+        throw new AppError(
+          400,
+          "THAM_TRA_EXCLUSIVE_TEAM",
+          "Thành viên (Bậc 04) thuộc Tổ Thẩm tra – Giám sát chỉ được thuộc duy nhất Tổ Thẩm tra – Giám sát, không tham gia các tổ khác.",
+        );
       }
     }
 
@@ -768,9 +795,11 @@ export async function grantMemberAccess(
           : "LEADER"
         : input.role === "DEPUTY_INSPECTOR"
           ? "LEADER"
-          : input.role === "TEAM_DEPUTY"
-            ? "DEPUTY_LEADER"
-            : "MEMBER";
+          : input.role === "DEPUTY" && input.primaryTeamTitle === "LEADER"
+            ? "LEADER"
+            : input.role === "TEAM_DEPUTY"
+              ? "DEPUTY_LEADER"
+              : "MEMBER";
 
     if (existing.rows[0]) {
       memberId = existing.rows[0].id;
@@ -919,12 +948,19 @@ export async function createLocalMember(
     const secondaryIds = [...new Set((input.secondaryTeamIds ?? []).filter((id) => id && id !== primaryTeamId))];
     const allTeamIdsToVerify = [...new Set([...(primaryTeamId ? [primaryTeamId] : []), ...secondaryIds])];
     if (allTeamIdsToVerify.length > 0) {
-      const teamCheck = await tx.query<{ id: string }>(
-        "SELECT id FROM teams WHERE id = ANY($1::uuid[]) AND active = true",
+      const teamCheck = await tx.query<{ id: string; code: string }>(
+        "SELECT id, code FROM teams WHERE id = ANY($1::uuid[]) AND active = true",
         [allTeamIdsToVerify],
       );
       if (teamCheck.rows.length !== allTeamIdsToVerify.length) {
         throw new AppError(400, "INVALID_TEAM", "Tổ chuyên môn được chọn không tồn tại hoặc đã ngừng hoạt động.");
+      }
+      if (input.role === "MEMBER" && teamCheck.rows.some((t) => t.code === "THAM_TRA") && allTeamIdsToVerify.length > 1) {
+        throw new AppError(
+          400,
+          "THAM_TRA_EXCLUSIVE_TEAM",
+          "Thành viên (Bậc 04) thuộc Tổ Thẩm tra – Giám sát chỉ được thuộc duy nhất Tổ Thẩm tra – Giám sát, không tham gia các tổ khác.",
+        );
       }
     }
 
@@ -969,9 +1005,11 @@ export async function createLocalMember(
           : "LEADER"
         : input.role === "DEPUTY_INSPECTOR"
           ? "LEADER"
-          : input.role === "TEAM_DEPUTY"
-            ? "DEPUTY_LEADER"
-            : "MEMBER";
+          : input.role === "DEPUTY" && input.primaryTeamTitle === "LEADER"
+            ? "LEADER"
+            : input.role === "TEAM_DEPUTY"
+              ? "DEPUTY_LEADER"
+              : "MEMBER";
 
     const inserted = await tx.query<{ id: string }>(
       `INSERT INTO members (
@@ -1264,6 +1302,34 @@ export async function updateMemberProfile(
     partyProbationaryOn?: string | null;
     partyOfficialOn?: string | null;
     youthUnionPosition?: string;
+    generalEducationLevel?: string;
+    professionalQualification?: string;
+    politicalTheoryLevel?: string;
+    foreignLanguages?: Array<{
+      kind: "CERTIFICATE" | "DEGREE";
+      language: string;
+      certificateType?: string;
+      score?: string;
+      level?: string;
+      issuedPlace?: string;
+      issuedDate?: string;
+      certificateNumber?: string;
+    }>;
+    itCertificates?: Array<{
+      certificateType: string;
+      score?: string;
+      issuedPlace?: string;
+      issuedDate?: string;
+      certificateNumber?: string;
+    }>;
+    trainingCertificates?: Array<{
+      kind: "CHUNG_CHI" | "CHUNG_NHAN";
+      courseName: string;
+      issuer?: string;
+      issuedPlace?: string;
+      issuedDate?: string;
+      certificateNumber?: string;
+    }>;
     education?: { period: string; school: string; major?: string }[];
     academicAchievements?: string;
     youthAchievements?: string;
@@ -1302,7 +1368,10 @@ export async function updateMemberProfile(
               is_party_member,
               to_char(party_probationary_on, 'YYYY-MM-DD') AS party_probationary_on,
               to_char(party_official_on, 'YYYY-MM-DD') AS party_official_on,
-              youth_union_position, education, academic_achievements, youth_achievements,
+              youth_union_position,
+              general_education_level, professional_qualification, political_theory_level,
+              foreign_languages, it_certificates, training_certificates,
+              education, academic_achievements, youth_achievements,
               to_char(joined_on, 'YYYY-MM-DD') AS joined_on,
               profile_complete_at, updated_at
        FROM member_profiles WHERE member_id = $1`,
@@ -1337,6 +1406,24 @@ export async function updateMemberProfile(
         : toIsoDateOnly(cur.party_official_on);
     const youthUnionPosition =
       input.youthUnionPosition !== undefined ? input.youthUnionPosition.trim() : String(cur.youth_union_position ?? "");
+    const generalEducationLevel =
+      input.generalEducationLevel !== undefined
+        ? input.generalEducationLevel.trim()
+        : String(cur.general_education_level ?? "");
+    const professionalQualification =
+      input.professionalQualification !== undefined
+        ? input.professionalQualification.trim()
+        : String(cur.professional_qualification ?? "");
+    const politicalTheoryLevel =
+      input.politicalTheoryLevel !== undefined
+        ? input.politicalTheoryLevel.trim()
+        : String(cur.political_theory_level ?? "");
+    const foreignLanguages =
+      input.foreignLanguages !== undefined ? input.foreignLanguages : (cur.foreign_languages ?? []);
+    const itCertificates =
+      input.itCertificates !== undefined ? input.itCertificates : (cur.it_certificates ?? []);
+    const trainingCertificates =
+      input.trainingCertificates !== undefined ? input.trainingCertificates : (cur.training_certificates ?? []);
     const education = input.education !== undefined ? input.education : (cur.education ?? []);
     const academicAchievements =
       input.academicAchievements !== undefined
@@ -1357,9 +1444,19 @@ export async function updateMemberProfile(
          member_id, full_name, avatar_file_id, dob, birthplace, hometown, email, phone,
          social_links, current_org, is_union_member, union_joined_on, is_party_member,
          party_probationary_on, party_official_on, youth_union_position,
+         general_education_level, professional_qualification, political_theory_level,
+         foreign_languages, it_certificates, training_certificates,
          education, academic_achievements, youth_achievements,
          joined_on, profile_complete_at, updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18, $19, $20, $21, now())
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6, $7, $8,
+         $9::jsonb, $10, $11, $12, $13,
+         $14, $15, $16,
+         $17, $18, $19,
+         $20::jsonb, $21::jsonb, $22::jsonb,
+         $23::jsonb, $24, $25,
+         $26, $27, now()
+       )
        ON CONFLICT (member_id) DO UPDATE SET
          full_name = EXCLUDED.full_name,
          avatar_file_id = EXCLUDED.avatar_file_id,
@@ -1376,6 +1473,12 @@ export async function updateMemberProfile(
          party_probationary_on = EXCLUDED.party_probationary_on,
          party_official_on = EXCLUDED.party_official_on,
          youth_union_position = EXCLUDED.youth_union_position,
+         general_education_level = EXCLUDED.general_education_level,
+         professional_qualification = EXCLUDED.professional_qualification,
+         political_theory_level = EXCLUDED.political_theory_level,
+         foreign_languages = EXCLUDED.foreign_languages,
+         it_certificates = EXCLUDED.it_certificates,
+         training_certificates = EXCLUDED.training_certificates,
          education = EXCLUDED.education,
          academic_achievements = EXCLUDED.academic_achievements,
          youth_achievements = EXCLUDED.youth_achievements,
@@ -1399,6 +1502,12 @@ export async function updateMemberProfile(
         partyProbationaryOn,
         partyOfficialOn,
         youthUnionPosition,
+        generalEducationLevel,
+        professionalQualification,
+        politicalTheoryLevel,
+        JSON.stringify(foreignLanguages),
+        JSON.stringify(itCertificates),
+        JSON.stringify(trainingCertificates),
         JSON.stringify(education),
         academicAchievements,
         youthAchievements,
@@ -1592,12 +1701,19 @@ export async function updateMemberTeams(
   await withTransaction(async (tx) => {
     if (deduped.length > 0) {
       const teamIds = deduped.map((m) => m.teamId);
-      const validTeams = await tx.query<{ id: string }>(
-        `SELECT id FROM teams WHERE id = ANY($1::uuid[]) AND active = true`,
+      const validTeams = await tx.query<{ id: string; code: string }>(
+        `SELECT id, code FROM teams WHERE id = ANY($1::uuid[]) AND active = true`,
         [teamIds],
       );
       if (validTeams.rows.length !== teamIds.length) {
         throw new AppError(400, "INVALID_TEAM", "Một số tổ chuyên môn không tồn tại hoặc đã ngừng hoạt động.");
+      }
+      if (target.role === "MEMBER" && validTeams.rows.some((t) => t.code === "THAM_TRA") && deduped.length > 1) {
+        throw new AppError(
+          400,
+          "THAM_TRA_EXCLUSIVE_TEAM",
+          "Thành viên (Bậc 04) thuộc Tổ Thẩm tra – Giám sát chỉ được thuộc duy nhất Tổ Thẩm tra – Giám sát, không tham gia các tổ khác.",
+        );
       }
     }
 

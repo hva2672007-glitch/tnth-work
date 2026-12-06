@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { can, canAssignToMember, canChangeMemberRole } from "@/server/authorization/policy";
+import {
+  can,
+  canAccessArchiveBlock,
+  canAssignToMember,
+  canChangeMemberRole,
+  canUploadMeetingMinutesForType,
+} from "@/server/authorization/policy";
 import type { AuthActor } from "@/server/auth/session";
 import { isTeamOptionalForRole, suggestUrgency } from "@/lib/constants";
 import { classifyTimeliness, computeNextOccurrence } from "@/lib/date";
@@ -323,13 +329,74 @@ describe("Đồ thị phụ thuộc, Đồng xác nhận, Excel & Bảo mật t�
       detail: "",
     });
 
-    // Kiểm tra cấp bậc cấp Ban (01.01, 01.02, 02.02, 06) không bắt buộc chọn tổ
+    // Kiểm tra cấp bậc cấp Ban (01.01, 01.02, 02.02, 06, 07, 08) không bắt buộc chọn tổ
     expect(isTeamOptionalForRole("HEAD")).toBe(true);
     expect(isTeamOptionalForRole("ACTING_HEAD")).toBe(true);
     expect(isTeamOptionalForRole("DEPUTY")).toBe(true);
     expect(isTeamOptionalForRole("OBSERVER")).toBe(true);
+    expect(isTeamOptionalForRole("CHIEF_SECRETARY")).toBe(true);
+    expect(isTeamOptionalForRole("DEPUTY_SECRETARY")).toBe(true);
     expect(isTeamOptionalForRole("DEPUTY_INSPECTOR")).toBe(false);
     expect(isTeamOptionalForRole("TEAM_LEAD")).toBe(false);
     expect(isTeamOptionalForRole("MEMBER")).toBe(false);
+  });
+
+  it("Phân quyền 11 cấp bậc V3: Thư ký (07/08), Kho tài liệu 4 khối, Lịch họp & Nhóm chat", () => {
+    const head = makeActor({ memberId: "head", role: "HEAD", teamIds: [] });
+    const leadA = makeActor({ memberId: "leadA", role: "TEAM_LEAD", leadTeamIds: ["team-a"], teamIds: ["team-a"] });
+    const memA = makeActor({ memberId: "memA", role: "MEMBER", teamIds: ["team-a"] });
+    const observer = makeActor({ memberId: "obs", role: "OBSERVER", teamIds: [] });
+    const chiefSec = makeActor({ memberId: "sec7", role: "CHIEF_SECRETARY", teamIds: [] });
+    const deputySec = makeActor({ memberId: "sec8", role: "DEPUTY_SECRETARY", teamIds: [] });
+
+    // Kho tài liệu 4 khối
+    expect(canAccessArchiveBlock("HEAD", "TOP_SECRET")).toBe(true);
+    expect(canAccessArchiveBlock("CHIEF_SECRETARY", "TOP_SECRET")).toBe(true);
+    expect(canAccessArchiveBlock("CHIEF_SECRETARY", "CONFIDENTIAL")).toBe(true);
+    expect(canAccessArchiveBlock("CHIEF_SECRETARY", "COUNCIL_MINUTES")).toBe(true);
+    expect(canAccessArchiveBlock("CHIEF_SECRETARY", "GENERAL_MINUTES")).toBe(true);
+
+    expect(canAccessArchiveBlock("DEPUTY_SECRETARY", "TOP_SECRET")).toBe(false);
+    expect(canAccessArchiveBlock("DEPUTY_SECRETARY", "CONFIDENTIAL")).toBe(false);
+    expect(canAccessArchiveBlock("DEPUTY_SECRETARY", "COUNCIL_MINUTES")).toBe(false);
+    expect(canAccessArchiveBlock("DEPUTY_SECRETARY", "GENERAL_MINUTES")).toBe(true);
+
+    expect(canAccessArchiveBlock("TEAM_LEAD", "COUNCIL_MINUTES")).toBe(true);
+    expect(canAccessArchiveBlock("TEAM_LEAD", "CONFIDENTIAL")).toBe(true);
+    expect(canAccessArchiveBlock("TEAM_LEAD", "TOP_SECRET")).toBe(true);
+    expect(canAccessArchiveBlock("MEMBER", "CONFIDENTIAL")).toBe(false);
+    expect(canAccessArchiveBlock("MEMBER", "GENERAL_MINUTES")).toBe(true);
+    expect(canAccessArchiveBlock("OBSERVER", "GENERAL_MINUTES")).toBe(false);
+
+    // Quyền tải biên bản cuộc họp PDF của Bậc 07 & Bậc 08
+    expect(canUploadMeetingMinutesForType("CHIEF_SECRETARY", "COUNCIL")).toBe(true);
+    expect(canUploadMeetingMinutesForType("CHIEF_SECRETARY", "ALL_HANDS")).toBe(true);
+    expect(canUploadMeetingMinutesForType("CHIEF_SECRETARY", "TEAM")).toBe(false);
+    expect(canUploadMeetingMinutesForType("DEPUTY_SECRETARY", "TEAM")).toBe(true);
+    expect(canUploadMeetingMinutesForType("DEPUTY_SECRETARY", "ALL_HANDS")).toBe(true);
+    expect(canUploadMeetingMinutesForType("DEPUTY_SECRETARY", "COUNCIL")).toBe(false);
+
+    // Quyền tạo lịch họp
+    expect(can(head, "meeting.create", { meetingType: "COUNCIL" })).toBe(true);
+    expect(can(head, "meeting.create", { meetingType: "ALL_HANDS" })).toBe(true);
+    expect(can(leadA, "meeting.create", { meetingType: "TEAM", meetingTeamId: "team-a" })).toBe(true);
+    expect(can(leadA, "meeting.create", { meetingType: "TEAM", meetingTeamId: "team-b" })).toBe(false);
+    expect(can(leadA, "meeting.create", { meetingType: "COUNCIL" })).toBe(false);
+    expect(can(observer, "meeting.view")).toBe(false);
+
+    // Quyền Nhóm chat: 01.01-03.02 tạo nhóm; tất cả 11 bậc (kể cả 06, 07, 08) truy cập nhóm mình tham gia
+    expect(can(head, "chat.create_group")).toBe(true);
+    expect(can(leadA, "chat.create_group")).toBe(true);
+    expect(can(memA, "chat.create_group")).toBe(false);
+    expect(can(chiefSec, "chat.create_group")).toBe(false);
+    expect(can(deputySec, "chat.create_group")).toBe(false);
+    expect(can(observer, "chat.create_group")).toBe(false);
+    expect(can(observer, "chat.access")).toBe(true);
+    expect(can(chiefSec, "chat.access")).toBe(true);
+    expect(can(deputySec, "chat.access")).toBe(true);
+
+    // Biên bản cuộc họp bắt buộc PDF
+    expect(() => validateFileBuffer(Buffer.from("plain text"), "notes.txt", "MEETING_MINUTES")).toThrow();
+    expect(() => validateFileBuffer(Buffer.from("%PDF-1.7\nminutes"), "bien-ban.pdf", "MEETING_MINUTES")).not.toThrow();
   });
 });

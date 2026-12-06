@@ -36,6 +36,10 @@ const ALLOWED_PURPOSES = [
   "COUNCIL_DOCUMENT",
   "INITIATIVE",
   "GRAPHIC_ASSET",
+  "MEETING_ATTACHMENT",
+  "MEETING_MINUTES",
+  "DOCUMENT_ARCHIVE",
+  "CHAT_ATTACHMENT",
 ] as const satisfies readonly FilePurpose[];
 
 /**

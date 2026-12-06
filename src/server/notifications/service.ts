@@ -24,6 +24,9 @@ export const EMAIL_EVENT_TYPES: ReadonlySet<string> = new Set([
   "APPROVAL_REQUESTED",
   "COUNCIL_ITEM_SUBMITTED",
   "COUNCIL_RED_ALERT",
+  // Lịch họp trực tuyến
+  "MEETING_SCHEDULED",
+  "MEETING_REMINDER",
 ]);
 
 export interface NotificationInput {

@@ -41,6 +41,7 @@ interface KpiReportData {
       councilConclusions: number;
       metricPoints: number;
       initiativePoints: number;
+      meetingMinutesOntime?: number;
       totalBonusCompleted: number;
     };
     counts: {
@@ -324,6 +325,7 @@ function ReportsContent() {
                                   : "",
                                 m.bonus.initiativePoints > 0 ? `SK: ${m.bonus.initiativePoints}` : "",
                                 m.bonus.metricPoints > 0 ? `SL: ${m.bonus.metricPoints}` : "",
+                                (m.bonus.meetingMinutesOntime ?? 0) > 0 ? `BB họp: ${m.bonus.meetingMinutesOntime}` : "",
                               ]
                                 .filter(Boolean)
                                 .join(" · ")}

@@ -7,7 +7,15 @@ export type MemberRole =
   | "TEAM_DEPUTY"
   | "MEMBER"
   | "COLLABORATOR"
-  | "OBSERVER";
+  | "OBSERVER"
+  | "CHIEF_SECRETARY"
+  | "DEPUTY_SECRETARY";
+
+export type ArchiveBlock = "CONFIDENTIAL" | "TOP_SECRET" | "COUNCIL_MINUTES" | "GENERAL_MINUTES";
+export type MeetingType = "COUNCIL" | "TEAM" | "ALL_HANDS";
+export type MeetingStatus = "SCHEDULED" | "COMPLETED" | "CANCELLED";
+export type MeetingRsvpStatus = "PENDING" | "ATTENDING" | "DECLINED";
+export type ChatReactionType = "HEART" | "LIKE" | "HAHA" | "SAD" | "ANGRY";
 
 export type ActivityStatus = "ACTIVE" | "ON_LEAVE" | "INACTIVE";
 export type TeamTitle = "MEMBER" | "LEADER" | "DEPUTY_LEADER";
@@ -101,8 +109,18 @@ export const ROLE_LABELS: Record<MemberRole, { code: string; name: string; full:
   },
   OBSERVER: {
     code: "Bậc 06",
-    name: "Ngoại lệ (Chuyên viên TW Đoàn)",
-    full: "Bậc 06 — Ngoại lệ (Chuyên viên Trung ương Đoàn)",
+    name: "Chuyên viên Trung ương Đoàn",
+    full: "Bậc 06 — Chuyên viên Trung ương Đoàn",
+  },
+  CHIEF_SECRETARY: {
+    code: "Bậc 07",
+    name: "Chánh Thư ký",
+    full: "Bậc 07 — Chánh Thư ký",
+  },
+  DEPUTY_SECRETARY: {
+    code: "Bậc 08",
+    name: "Phó Chánh Thư ký",
+    full: "Bậc 08 — Phó Chánh Thư ký",
   },
 };
 
@@ -116,13 +134,77 @@ export const ROLE_SORT_ORDER: Record<MemberRole, number> = {
   MEMBER: 7,
   COLLABORATOR: 8,
   OBSERVER: 9,
+  CHIEF_SECRETARY: 10,
+  DEPUTY_SECRETARY: 11,
 };
 
 /**
- * Các cấp bậc cấp Ban / Ngoại lệ không bắt buộc thuộc Tổ chuyên môn:
- * - 01.01 (HEAD), 01.02 (ACTING_HEAD), 02.02 (DEPUTY), 06 (OBSERVER)
+ * Các cấp bậc cấp Ban / Ngoại lệ / Thư ký không bắt buộc thuộc Tổ chuyên môn:
+ * - 01.01 (HEAD), 01.02 (ACTING_HEAD), 02.02 (DEPUTY), 06 (OBSERVER), 07 (CHIEF_SECRETARY), 08 (DEPUTY_SECRETARY)
  */
-export const OPTIONAL_TEAM_ROLES: MemberRole[] = ["HEAD", "ACTING_HEAD", "DEPUTY", "OBSERVER"];
+export const OPTIONAL_TEAM_ROLES: MemberRole[] = [
+  "HEAD",
+  "ACTING_HEAD",
+  "DEPUTY",
+  "OBSERVER",
+  "CHIEF_SECRETARY",
+  "DEPUTY_SECRETARY",
+];
+
+export const ARCHIVE_BLOCK_LABELS: Record<ArchiveBlock, { name: string; description: string; accessHint: string }> = {
+  CONFIDENTIAL: {
+    name: "Khối tài liệu mật",
+    description: "Báo cáo ghi nhận dư luận xã hội về trường hợp cụ thể; sản phẩm từ nhiệm vụ Mật được chấp thuận lưu trữ lâu dài.",
+    accessHint: "Bậc 01.01 – 03.02, Bậc 07",
+  },
+  TOP_SECRET: {
+    name: "Khối tài liệu tuyệt mật",
+    description: "Báo cáo dư luận xã hội về cán bộ Đoàn khu vực Trường học; hồ sơ nhận xét, đánh giá nhân sự; sản phẩm từ nhiệm vụ Tuyệt mật.",
+    accessHint: "Bậc 01.01 – 03.02, Bậc 07",
+  },
+  COUNCIL_MINUTES: {
+    name: "Khối biên bản họp Hội đồng điều hành",
+    description: "Biên bản cuộc họp và hồ sơ về các tài liệu của Hội đồng điều hành được thông qua trong các buổi họp.",
+    accessHint: "Bậc 01.01 – 03.02, Bậc 07",
+  },
+  GENERAL_MINUTES: {
+    name: "Khối biên bản họp Tổ chuyên môn & toàn thể Ban",
+    description: "Biên bản cuộc họp các tổ chuyên môn, họp toàn thể Ban Biên tập và tài liệu liên quan.",
+    accessHint: "Bậc 01.01 – 05, Bậc 07, Bậc 08",
+  },
+};
+
+export const MEETING_TYPE_LABELS: Record<MeetingType, { name: string; participantsHint: string; secretaryHint: string }> = {
+  COUNCIL: {
+    name: "Họp Hội đồng điều hành",
+    participantsHint: "Bậc 01.01 – 03.02 và Bậc 07 (Chánh Thư ký)",
+    secretaryHint: "Bậc 07 (Chánh Thư ký) cập nhật biên bản PDF",
+  },
+  TEAM: {
+    name: "Họp Tổ chuyên môn",
+    participantsHint: "Bậc 03.01, 03.02, 04, 05 của tổ và Bậc 08 (Phó Chánh Thư ký)",
+    secretaryHint: "Bậc 08 (Phó Chánh Thư ký) cập nhật biên bản PDF",
+  },
+  ALL_HANDS: {
+    name: "Họp toàn thể Ban Biên tập",
+    participantsHint: "Tất cả thành viên đang hoạt động (trừ Bậc 06)",
+    secretaryHint: "Bậc 07 hoặc Bậc 08 cập nhật biên bản PDF",
+  },
+};
+
+export const MEETING_RSVP_LABELS: Record<MeetingRsvpStatus, string> = {
+  PENDING: "Chưa xác nhận",
+  ATTENDING: "Tham gia",
+  DECLINED: "Không tham gia",
+};
+
+export const CHAT_REACTION_META: Record<ChatReactionType, { emoji: string; label: string }> = {
+  HEART: { emoji: "❤️", label: "Tim" },
+  LIKE: { emoji: "👍", label: "Like" },
+  HAHA: { emoji: "😂", label: "Haha" },
+  SAD: { emoji: "😢", label: "Sad" },
+  ANGRY: { emoji: "😡", label: "Phẫn nộ" },
+};
 
 export function isTeamOptionalForRole(role: MemberRole): boolean {
   return OPTIONAL_TEAM_ROLES.includes(role);

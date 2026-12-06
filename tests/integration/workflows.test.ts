@@ -59,6 +59,23 @@ import {
   updateTaskDependencies,
 } from "@/server/missions/workflow";
 import {
+  archiveCompletedMission,
+  listArchiveDocuments,
+} from "@/server/archive/service";
+import {
+  createMeeting,
+  listMeetings,
+  respondMeetingRsvp,
+  uploadMeetingMinutes,
+} from "@/server/meetings/service";
+import {
+  createChatGroup,
+  listChatGroups,
+  listChatMessages,
+  sendChatMessage,
+  toggleChatReaction,
+} from "@/server/chat/service";
+import {
   addPublicationLink,
   assertCanAccessFile,
   reviewSubmissionVersion,
@@ -1081,5 +1098,234 @@ describe("Integration End-to-End theo kịch bản mục 18.3", () => {
     await updateTaskDependencies(head, tStep3.id, []);
     const sub3 = await submitTaskProduct(memNd, tStep3.id, { textContent: "Nộp sau khi chuyển sang chạy song song" });
     expect(sub3.state).toBe("SUBMITTED");
+  });
+
+  it("Kịch bản 15 (V3): 11 bậc (07/08), Tổ Thẩm tra độc lập, 6 trường hồ sơ mới, Lịch họp + RSVP + Biên bản PDF + KPI Thư ký, Kho tài liệu 4 khối & Nhóm chat nội bộ", async () => {
+    // 1. Tạo Bậc 07 (Chánh Thư ký) và Bậc 08 (Phó Chánh Thư ký) không cần chọn tổ
+    const chiefSecCreated = await createLocalMember(head, {
+      username: "chanh.thuky",
+      displayName: "Chánh Thư Ký Bậc 07",
+      password: "Password@2026",
+      role: "CHIEF_SECRETARY",
+      primaryTeamId: null,
+    });
+    const deputySecCreated = await createLocalMember(head, {
+      username: "pho.thuky",
+      displayName: "Phó Chánh Thư Ký Bậc 08",
+      password: "Password@2026",
+      role: "DEPUTY_SECRETARY",
+      primaryTeamId: null,
+    });
+    const chiefSec = (await loadActorByMemberId(chiefSecCreated.memberId))!;
+    const deputySec = (await loadActorByMemberId(deputySecCreated.memberId))!;
+    expect(chiefSec.role).toBe("CHIEF_SECRETARY");
+    expect(deputySec.role).toBe("DEPUTY_SECRETARY");
+
+    // 2. Quy tắc độc lập Tổ Thẩm tra – Giám sát đối với Bậc 04 (MEMBER): cấm kiêm nhiệm thêm tổ khác
+    const thamTraRow = await query<{ id: string }>(`SELECT id FROM teams WHERE code = 'THAM_TRA'`);
+    const teamThamTraId = thamTraRow[0].id;
+    const inspMemRow = await query<{ id: string }>(
+      `SELECT m.id FROM members m
+       JOIN team_memberships tm ON tm.member_id = m.id AND tm.team_id = $1 AND tm.effective_to IS NULL
+       WHERE m.role = 'MEMBER' LIMIT 1`,
+      [teamThamTraId],
+    );
+    const inspMemId = inspMemRow[0].id;
+    await expect(
+      updateMemberTeams(head, inspMemId, [
+        { teamId: teamThamTraId, isPrimary: true, teamTitle: "MEMBER" },
+        { teamId: teamNdId, isPrimary: false, teamTitle: "MEMBER" },
+      ]),
+    ).rejects.toMatchObject({ status: 400, code: "THAM_TRA_EXCLUSIVE_TEAM" });
+
+    // 3. Lưu & đọc lại đầy đủ 6 trường hồ sơ thành viên V3
+    const profV3 = await updateMemberProfile(head, chiefSec.memberId, {
+      generalEducationLevel: "12/12",
+      professionalQualification: "Cử nhân Luật Kinh tế",
+      politicalTheoryLevel: "Trung cấp",
+      foreignLanguages: [
+        { kind: "CERTIFICATE", language: "Tiếng Anh", certificateType: "IELTS", score: "7.5", level: "C1 / Bậc 5", issuedDate: "2025-08-10" },
+        { kind: "DEGREE", language: "Tiếng Nhật", level: "Cử nhân", issuedPlace: "ĐH Ngoại ngữ", issuedDate: "2025-06-20" },
+      ],
+      itCertificates: [{ certificateType: "IC3 Spark & MOS Expert", score: "950/1000", issuedPlace: "IIG Việt Nam", issuedDate: "2025-05-15" }],
+      trainingCertificates: [
+        { kind: "CHUNG_CHI", courseName: "Bồi dưỡng nghiệp vụ công tác Đoàn", issuer: "Học viện Thanh thiếu niên VN", issuedDate: "2026-03-26" },
+      ],
+    });
+    expect(profV3.profile?.generalEducationLevel).toBe("12/12");
+    expect(profV3.profile?.professionalQualification).toBe("Cử nhân Luật Kinh tế");
+    expect(profV3.profile?.politicalTheoryLevel).toBe("Trung cấp");
+    expect(profV3.profile?.foreignLanguages).toHaveLength(2);
+    expect(profV3.profile?.itCertificates).toHaveLength(1);
+    expect(profV3.profile?.trainingCertificates).toHaveLength(1);
+
+    // 4. Lịch họp trực tuyến: tạo họp HĐĐH, họp Tổ, họp Toàn Ban; kiểm tra thành phần, RSVP, nộp biên bản PDF & KPI Thư ký
+    const meetingTime = new Date(Date.now() + 2 * 3600_000).toISOString();
+    const minutesDue = new Date(Date.now() + 26 * 3600_000).toISOString();
+
+    const councilMt = await createMeeting(head, {
+      title: "Họp Hội đồng điều hành định kỳ tháng 12",
+      meetingType: "COUNCIL",
+      scheduledAt: meetingTime,
+      minutesDueAt: minutesDue,
+      agenda: "Thống nhất kế hoạch tuyên truyền cuối năm",
+      meetingUrl: "https://meet.google.com/abc-defg-hij",
+    });
+
+    // 03.01 không được tạo họp HĐĐH, nhưng được tạo họp Tổ của mình
+    await expect(
+      createMeeting(leadNd, { title: "Trái thẩm quyền", meetingType: "COUNCIL", scheduledAt: meetingTime }),
+    ).rejects.toMatchObject({ status: 403 });
+
+    const teamMt = await createMeeting(leadNd, {
+      title: "Họp giao ban Tổ Xây dựng Nội dung",
+      meetingType: "TEAM",
+      teamId: teamNdId,
+      scheduledAt: meetingTime,
+      minutesDueAt: minutesDue,
+    });
+
+    const allHandsMt = await createMeeting(head, {
+      title: "Họp toàn thể Ban Biên tập",
+      meetingType: "ALL_HANDS",
+      scheduledAt: meetingTime,
+      minutesDueAt: minutesDue,
+    });
+
+    // Kiểm tra thành phần tham dự tự động: Bậc 07 trong COUNCIL, Bậc 08 trong TEAM, Bậc 06 (OBSERVER) bị loại khỏi ALL_HANDS
+    const obsRow = await query<{ id: string }>(`SELECT id FROM members WHERE role = 'OBSERVER' LIMIT 1`);
+    const observer = (await loadActorByMemberId(obsRow[0].id))!;
+
+    const chiefMeetings = await listMeetings(chiefSec);
+    expect(chiefMeetings.some((m) => m.id === councilMt.id)).toBe(true);
+    expect(chiefMeetings.some((m) => m.id === allHandsMt.id)).toBe(true);
+
+    const depSecMeetings = await listMeetings(deputySec);
+    expect(depSecMeetings.some((m) => m.id === teamMt.id)).toBe(true);
+    expect(depSecMeetings.some((m) => m.id === allHandsMt.id)).toBe(true);
+
+    await expect(listMeetings(observer)).rejects.toMatchObject({ status: 403 });
+    const allHandsParts = await query<{ member_id: string }>(
+      `SELECT member_id FROM meeting_participants WHERE meeting_id = $1`,
+      [allHandsMt.id],
+    );
+    expect(allHandsParts.some((p) => p.member_id === observer.memberId)).toBe(false);
+
+    // RSVP: báo vắng không lý do bị chặn; có lý do thì chấp nhận; tham gia thì chấp nhận
+    await expect(respondMeetingRsvp(chiefSec, councilMt.id, { status: "DECLINED", reason: "" })).rejects.toMatchObject({
+      status: 400,
+      code: "REASON_REQUIRED",
+    });
+    await respondMeetingRsvp(chiefSec, councilMt.id, { status: "ATTENDING" });
+    await respondMeetingRsvp(memNd, teamMt.id, { status: "DECLINED", reason: "Bận lịch thi học kỳ tại trường" });
+
+    // Tạo bản ghi file PDF giả lập cho biên bản cuộc họp
+    const pdf1 = await query<{ id: string }>(
+      `INSERT INTO files (private_storage_key, original_name, safe_mime, size_bytes, sha256, uploader_id, purpose, state)
+       VALUES ('test/council-minutes.pdf', 'bien-ban-hddh.pdf', 'application/pdf', 1024, 'sha-c1', $1, 'MEETING_MINUTES', 'ACTIVE')
+       RETURNING id`,
+      [chiefSec.memberId],
+    );
+    const pdf2 = await query<{ id: string }>(
+      `INSERT INTO files (private_storage_key, original_name, safe_mime, size_bytes, sha256, uploader_id, purpose, state)
+       VALUES ('test/team-minutes.pdf', 'bien-ban-to.pdf', 'application/pdf', 1024, 'sha-t1', $1, 'MEETING_MINUTES', 'ACTIVE')
+       RETURNING id`,
+      [deputySec.memberId],
+    );
+    const nonPdf = await query<{ id: string }>(
+      `INSERT INTO files (private_storage_key, original_name, safe_mime, size_bytes, sha256, uploader_id, purpose, state)
+       VALUES ('test/notes.txt', 'notes.txt', 'text/plain', 120, 'sha-txt', $1, 'MEETING_MINUTES', 'ACTIVE')
+       RETURNING id`,
+      [chiefSec.memberId],
+    );
+
+    // Chặn sai cấp bậc thư ký & chặn file không phải PDF
+    await expect(uploadMeetingMinutes(deputySec, councilMt.id, { fileId: pdf1[0].id })).rejects.toMatchObject({ status: 403 });
+    await expect(uploadMeetingMinutes(chiefSec, teamMt.id, { fileId: pdf2[0].id })).rejects.toMatchObject({ status: 403 });
+    await expect(uploadMeetingMinutes(chiefSec, councilMt.id, { fileId: nonPdf[0].id })).rejects.toMatchObject({
+      status: 415,
+      code: "INVALID_MINUTES_TYPE",
+    });
+
+    // Nộp biên bản PDF đúng thẩm quyền -> tự động hoàn thành cuộc họp + tự lưu Kho tài liệu + ghi nhận +1 KPI đúng hạn
+    const upCouncil = await uploadMeetingMinutes(chiefSec, councilMt.id, { fileId: pdf1[0].id, note: "Đã thông qua 100%" });
+    expect(upCouncil.status).toBe("COMPLETED");
+    expect(upCouncil.minutesOnTime).toBe(true);
+
+    const upTeam = await uploadMeetingMinutes(deputySec, teamMt.id, { fileId: pdf2[0].id });
+    expect(upTeam.status).toBe("COMPLETED");
+    expect(upTeam.minutesOnTime).toBe(true);
+
+    const kpiV3 = await getKpiReport(head);
+    const chiefKpi = kpiV3.members.find((m) => m.memberId === chiefSec.memberId)!;
+    const depSecKpi = kpiV3.members.find((m) => m.memberId === deputySec.memberId)!;
+    expect(chiefKpi.bonus.meetingMinutesOntime).toBe(1);
+    expect(depSecKpi.bonus.meetingMinutesOntime).toBe(1);
+
+    // 5. Kho tài liệu lưu trữ 4 khối: kiểm tra phân tầng bảo mật (07 xem cả 4 khối; 08 chỉ xem GENERAL_MINUTES; 06 bị chặn)
+    const headArchive = await listArchiveDocuments(head);
+    expect(headArchive.allowedBlocks).toEqual(["CONFIDENTIAL", "TOP_SECRET", "COUNCIL_MINUTES", "GENERAL_MINUTES"]);
+    expect(headArchive.items.some((d) => d.id === upCouncil.archiveDocId && d.block === "COUNCIL_MINUTES")).toBe(true);
+    expect(headArchive.items.some((d) => d.id === upTeam.archiveDocId && d.block === "GENERAL_MINUTES")).toBe(true);
+
+    const chiefArchive = await listArchiveDocuments(chiefSec);
+    expect(chiefArchive.allowedBlocks).toEqual(["CONFIDENTIAL", "TOP_SECRET", "COUNCIL_MINUTES", "GENERAL_MINUTES"]);
+    // Hồ sơ nhân sự đã chốt ở Kịch bản 13 tự động lưu sang khối TOP_SECRET
+    expect(chiefArchive.items.some((d) => d.block === "TOP_SECRET" && d.sourceType === "COUNCIL_ITEM")).toBe(true);
+
+    const depSecArchive = await listArchiveDocuments(deputySec);
+    expect(depSecArchive.allowedBlocks).toEqual(["GENERAL_MINUTES"]);
+    expect(depSecArchive.items.every((d) => d.block === "GENERAL_MINUTES")).toBe(true);
+    await expect(listArchiveDocuments(deputySec, { block: "TOP_SECRET" })).rejects.toMatchObject({ status: 403 });
+    await expect(listArchiveDocuments(observer)).rejects.toMatchObject({ status: 403 });
+
+    // Lưu nhiệm vụ đã hoàn thành từ Kịch bản 13 vào Kho tài liệu
+    const completedMissionRow = await query<{ id: string }>(
+      `SELECT id FROM missions WHERE status = 'COMPLETED' ORDER BY created_at DESC LIMIT 1`,
+    );
+    const archivedMission = await archiveCompletedMission(head, completedMissionRow[0].id, { block: "CONFIDENTIAL" });
+    expect(archivedMission.block).toBe("CONFIDENTIAL");
+
+    // 6. Nhóm chat công việc nội bộ: 03.01 tạo nhóm có cả Bậc 06 (OBSERVER), nhắn tin + đính kèm tệp + 5 biểu cảm + cách ly ngoài nhóm
+    await expect(createChatGroup(memNd, { name: "Không đủ quyền", memberIds: [] })).rejects.toMatchObject({ status: 403 });
+    await expect(createChatGroup(observer, { name: "06 không được tạo", memberIds: [] })).rejects.toMatchObject({ status: 403 });
+
+    const chatGroup = await createChatGroup(leadNd, {
+      name: "Nhóm điều phối sự kiện thanh niên",
+      description: "Phối hợp với Chuyên viên TW Đoàn và Chánh Thư ký",
+      memberIds: [observer.memberId, chiefSec.memberId],
+    });
+
+    const obsGroups = await listChatGroups(observer);
+    expect(obsGroups.some((g) => g.id === chatGroup.id)).toBe(true);
+
+    // Bậc 06 gửi tin nhắn kèm tệp đính kèm CHAT_ATTACHMENT và thả 5 biểu cảm
+    const chatFile = await query<{ id: string }>(
+      `INSERT INTO files (private_storage_key, original_name, safe_mime, size_bytes, sha256, uploader_id, purpose, state)
+       VALUES ('test/chat-doc.pdf', 'thong-bao-tw.pdf', 'application/pdf', 512, 'sha-chat1', $1, 'CHAT_ATTACHMENT', 'ACTIVE')
+       RETURNING id`,
+      [observer.memberId],
+    );
+    const msg = await sendChatMessage(observer, chatGroup.id, {
+      body: "Đề nghị Ban Biên tập cập nhật tiến độ tin bài chiều nay nhé!",
+      fileIds: [chatFile[0].id],
+    });
+
+    for (const rType of ["HEART", "LIKE", "HAHA", "SAD", "ANGRY"] as const) {
+      const toggled = await toggleChatReaction(chiefSec, msg.id, rType);
+      expect(toggled.active).toBe(true);
+    }
+
+    const thread = await listChatMessages(chiefSec, chatGroup.id);
+    const savedMsg = thread.find((m) => m.id === msg.id)!;
+    expect(savedMsg.reactions).toHaveLength(5);
+    expect(savedMsg.attachments[0]?.id).toBe(chatFile[0].id);
+
+    // Thành viên trong nhóm (07 & 06) tải được tệp CHAT_ATTACHMENT; người ngoài nhóm (memMedia) bị chặn hoàn toàn!
+    await expect(assertCanAccessFile(chiefSec, chatFile[0].id)).resolves.toMatchObject({ id: chatFile[0].id });
+    await expect(assertCanAccessFile(observer, chatFile[0].id)).resolves.toMatchObject({ id: chatFile[0].id });
+    await expect(assertCanAccessFile(memMedia, chatFile[0].id)).rejects.toMatchObject({ status: 403 });
+    await expect(listChatMessages(memMedia, chatGroup.id)).rejects.toMatchObject({ status: 403 });
+    await expect(sendChatMessage(memMedia, chatGroup.id, { body: "Xen ngang" })).rejects.toMatchObject({ status: 403 });
   });
 });

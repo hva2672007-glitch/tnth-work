@@ -64,8 +64,17 @@ export function MemberTeamsModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const selectedPrimaryTeam = activeTeams.find((t) => t.id === primaryTeamId);
+  const isMemberInThamTra = member.role === "MEMBER" && selectedPrimaryTeam?.code === "THAM_TRA";
+
   const handlePrimaryChange = (nextTeamId: string) => {
     setPrimaryTeamId(nextTeamId);
+    const nextTeam = activeTeams.find((t) => t.id === nextTeamId);
+    if (member.role === "MEMBER" && nextTeam?.code === "THAM_TRA") {
+      // Quy tắc V3: Thành viên (Bậc 04) Tổ Thẩm tra - Giám sát chỉ thuộc duy nhất tổ này
+      setSecondaryMap({});
+      return;
+    }
     if (nextTeamId && secondaryMap[nextTeamId]) {
       // Nếu tổ đó đang là tổ phụ thì tự động bỏ khỏi danh sách tổ phụ để tránh trùng
       setSecondaryMap((prev) => {
@@ -142,7 +151,9 @@ export function MemberTeamsModal({
     }
   };
 
-  const secondaryCandidates = activeTeams.filter((t) => t.id !== primaryTeamId);
+  const secondaryCandidates = activeTeams.filter(
+    (t) => t.id !== primaryTeamId && !(member.role === "MEMBER" && t.code === "THAM_TRA"),
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4">
@@ -227,14 +238,16 @@ export function MemberTeamsModal({
             <div>
               <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
                 <Plus className="h-3.5 w-3.5 text-blue-600" />
-                Tổ chuyên môn phụ / Kiêm nhiệm ({Object.keys(secondaryMap).filter((id) => id !== primaryTeamId).length} đã chọn)
+                Tổ chuyên môn phụ / Kiêm nhiệm ({isMemberInThamTra ? 0 : Object.keys(secondaryMap).filter((id) => id !== primaryTeamId).length} đã chọn)
               </div>
               <p className="mt-0.5 text-[11px] text-slate-500">
-                Tích chọn thêm các tổ phụ mà thành viên cùng tham gia phối hợp (có thể chọn nhiều tổ).
+                {isMemberInThamTra
+                  ? "Theo cơ cấu Ban Biên tập, Thành viên (Bậc 04) thuộc Tổ Thẩm tra – Giám sát chỉ thuộc duy nhất tổ này, không tham gia thêm các tổ khác."
+                  : "Tích chọn thêm các tổ phụ mà thành viên cùng tham gia phối hợp (có thể chọn nhiều tổ)."}
               </p>
             </div>
 
-            <div className="space-y-1.5">
+            {!isMemberInThamTra && <div className="space-y-1.5">
               {secondaryCandidates.map((t) => {
                 const checked = Boolean(secondaryMap[t.id]);
                 return (
@@ -266,7 +279,7 @@ export function MemberTeamsModal({
                   </div>
                 );
               })}
-            </div>
+            </div>}
           </div>
         </div>
 

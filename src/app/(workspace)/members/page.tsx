@@ -294,7 +294,7 @@ export default function MembersPage() {
     setNotice(null);
     try {
       const effectiveTitle: TeamTitle =
-        effectiveRole === "TEAM_LEAD"
+        effectiveRole === "TEAM_LEAD" || effectiveRole === "DEPUTY"
           ? grantTeamTitle
           : effectiveRole === "DEPUTY_INSPECTOR"
             ? "LEADER"
@@ -358,7 +358,7 @@ export default function MembersPage() {
     setNotice(null);
     try {
       const effectiveTitle: TeamTitle =
-        effectiveRole === "TEAM_LEAD"
+        effectiveRole === "TEAM_LEAD" || effectiveRole === "DEPUTY"
           ? grantTeamTitle
           : effectiveRole === "DEPUTY_INSPECTOR"
             ? "LEADER"
@@ -481,7 +481,7 @@ export default function MembersPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Thành viên &amp; Tổ chuyên môn</h1>
           <p className="text-sm text-slate-500">
-            9 cấp bậc (01.01–06) · 7 tổ chuyên môn · Theo dõi tải công việc từng nhân sự để điều phối hợp lý
+            11 cấp bậc (01.01–08) · 7 tổ chuyên môn · Theo dõi tải công việc từng nhân sự để điều phối hợp lý
           </p>
         </div>
         {capabilities?.canGrantAccess && (
@@ -669,6 +669,8 @@ export default function MembersPage() {
                               <option value="ACTING_HEAD">{ROLE_LABELS.ACTING_HEAD.full}</option>
                               <option value="HEAD">{ROLE_LABELS.HEAD.full}</option>
                               <option value="OBSERVER">{ROLE_LABELS.OBSERVER.full}</option>
+                              <option value="CHIEF_SECRETARY">{ROLE_LABELS.CHIEF_SECRETARY.full}</option>
+                              <option value="DEPUTY_SECRETARY">{ROLE_LABELS.DEPUTY_SECRETARY.full}</option>
                             </>
                           )}
                         </select>
@@ -835,6 +837,8 @@ export default function MembersPage() {
                           <option value="DEPUTY_INSPECTOR">{ROLE_LABELS.DEPUTY_INSPECTOR.full}</option>
                           <option value="ACTING_HEAD">{ROLE_LABELS.ACTING_HEAD.full}</option>
                           <option value="OBSERVER">{ROLE_LABELS.OBSERVER.full}</option>
+                          <option value="CHIEF_SECRETARY">{ROLE_LABELS.CHIEF_SECRETARY.full}</option>
+                          <option value="DEPUTY_SECRETARY">{ROLE_LABELS.DEPUTY_SECRETARY.full}</option>
                         </>
                       )}
                     </select>
@@ -958,7 +962,7 @@ export default function MembersPage() {
               onChange={(e) => setRoleFilter(e.target.value)}
               className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
             >
-              <option value="">Tất cả cấp bậc (9 bậc)</option>
+              <option value="">Tất cả cấp bậc (11 bậc)</option>
               <option value="HEAD">{ROLE_LABELS.HEAD.full}</option>
               <option value="ACTING_HEAD">{ROLE_LABELS.ACTING_HEAD.full}</option>
               <option value="DEPUTY_INSPECTOR">{ROLE_LABELS.DEPUTY_INSPECTOR.full}</option>
@@ -968,6 +972,8 @@ export default function MembersPage() {
               <option value="MEMBER">{ROLE_LABELS.MEMBER.full}</option>
               <option value="COLLABORATOR">{ROLE_LABELS.COLLABORATOR.full}</option>
               <option value="OBSERVER">{ROLE_LABELS.OBSERVER.full}</option>
+              <option value="CHIEF_SECRETARY">{ROLE_LABELS.CHIEF_SECRETARY.full}</option>
+              <option value="DEPUTY_SECRETARY">{ROLE_LABELS.DEPUTY_SECRETARY.full}</option>
             </select>
           </div>
 

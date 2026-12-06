@@ -10,6 +10,7 @@ import { deliverPendingEmails, type MailTransport } from "@/server/notifications
 export interface JobRunReport {
   remindersCreated: number;
   overdueAlertsCreated: number;
+  meetingRemindersCreated: number;
   recurringMissionsCreated: number;
   recurringMissedMarked: number;
   councilLocked: number;
@@ -36,6 +37,7 @@ export async function runScheduledJobs(
   const report: JobRunReport = {
     remindersCreated: 0,
     overdueAlertsCreated: 0,
+    meetingRemindersCreated: 0,
     recurringMissionsCreated: 0,
     recurringMissedMarked: 0,
     councilLocked: 0,
@@ -260,6 +262,65 @@ export async function runScheduledJobs(
     report.councilRedAlerts = councilRes.redAlerts;
   } catch (err) {
     report.errors.push(`Hội đồng điều hành: ${err instanceof Error ? err.message : "Lỗi không xác định"}`);
+  }
+
+  // 4b: Quét nhắc lịch họp trực tuyến (trước 60 phút và 15 phút) cho thành viên chưa báo vắng
+  try {
+    const upcomingMeetings = await query<{
+      id: string;
+      code: string;
+      title: string;
+      scheduled_at: Date;
+      created_at: Date;
+    }>(
+      `SELECT id, code, title, scheduled_at, created_at
+       FROM meetings
+       WHERE status = 'SCHEDULED'
+         AND scheduled_at > $1
+         AND scheduled_at <= $2`,
+      [now.toISOString(), new Date(nowMs + 60 * 60_000).toISOString()],
+    );
+
+    for (const mt of upcomingMeetings) {
+      const startMs = new Date(mt.scheduled_at).getTime();
+      const createdMs = new Date(mt.created_at).getTime();
+      const minutesLeft = (startMs - nowMs) / 60_000;
+      const participants = await query<{ member_id: string }>(
+        `SELECT member_id FROM meeting_participants
+         WHERE meeting_id = $1 AND rsvp_status <> 'DECLINED'`,
+        [mt.id],
+      );
+      if (participants.length === 0) continue;
+
+      for (const offset of [60, 15]) {
+        const triggerMs = startMs - offset * 60_000;
+        if (triggerMs <= createdMs) continue;
+        if (minutesLeft <= offset && minutesLeft > 0) {
+          const dedupeKey = `mtrem:${mt.id}:${offset}`;
+          for (const p of participants) {
+            const exists = await query<{ id: string }>(
+              `SELECT id FROM notifications WHERE recipient_id = $1 AND dedupe_key = $2`,
+              [p.member_id, dedupeKey],
+            );
+            if (!exists[0]) {
+              await createNotification({
+                recipientId: p.member_id,
+                eventType: "MEETING_REMINDER",
+                targetType: "MEETING",
+                targetId: mt.id,
+                title: `Nhắc lịch họp (${mt.code}) — còn khoảng ${offset} phút`,
+                message: `Cuộc họp "${mt.title}" sắp bắt đầu. Vui lòng chuẩn bị tham dự đúng giờ.`,
+                link: `/meetings?id=${mt.id}`,
+                dedupeKey,
+              });
+              report.meetingRemindersCreated++;
+            }
+          }
+        }
+      }
+    }
+  } catch (err) {
+    report.errors.push(`Lịch họp trực tuyến: ${err instanceof Error ? err.message : "Lỗi không xác định"}`);
   }
 
   // 5: Gửi email (không bao giờ làm hỏng các bước trên; lỗi gửi được tự thử lại ở lượt sau)

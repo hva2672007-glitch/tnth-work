@@ -9,6 +9,12 @@ import { useAuth } from "@/components/app-shell";
 import { RoleBadge, StatusBadge } from "@/components/badges";
 import { MemberTeamsModal, type TeamOptionLite } from "@/components/member-teams-modal";
 import {
+  ProfileQualificationsSection,
+  type ForeignLanguageEntry,
+  type ItCertificateEntry,
+  type TrainingCertificateEntry,
+} from "@/components/profile-qualifications-fields";
+import {
   AcademicAchievementsField,
   EducationTimelineField,
   SocialLinksField,
@@ -64,6 +70,12 @@ interface MemberDetailData {
     partyProbationaryOn?: string;
     partyOfficialOn?: string;
     youthUnionPosition?: string;
+    generalEducationLevel?: string;
+    professionalQualification?: string;
+    politicalTheoryLevel?: string;
+    foreignLanguages?: Partial<ForeignLanguageEntry>[];
+    itCertificates?: Partial<ItCertificateEntry>[];
+    trainingCertificates?: Partial<TrainingCertificateEntry>[];
   } | null;
   roleHistory: { id: string; oldRole: string | null; newRole: string; reason: string; changedByName: string | null; createdAt: string }[];
   openAssignments: { id: string; taskTitle: string; missionId: string; missionCode: string; status: string; deadline: string }[];
@@ -101,6 +113,12 @@ export default function MemberDetailPage() {
   const [partyProbationaryOn, setPartyProbationaryOn] = useState("");
   const [partyOfficialOn, setPartyOfficialOn] = useState("");
   const [youthUnionPosition, setYouthUnionPosition] = useState("");
+  const [generalEducationLevel, setGeneralEducationLevel] = useState("");
+  const [professionalQualification, setProfessionalQualification] = useState("");
+  const [politicalTheoryLevel, setPoliticalTheoryLevel] = useState("");
+  const [foreignLanguages, setForeignLanguages] = useState<ForeignLanguageEntry[]>([]);
+  const [itCertificates, setItCertificates] = useState<ItCertificateEntry[]>([]);
+  const [trainingCertificates, setTrainingCertificates] = useState<TrainingCertificateEntry[]>([]);
 
   const applyLoadedMember = useCallback((res: MemberDetailData) => {
     setData(res);
@@ -124,6 +142,40 @@ export default function MemberDetailPage() {
       setPartyProbationaryOn(res.profile.partyProbationaryOn ?? "");
       setPartyOfficialOn(res.profile.partyOfficialOn ?? "");
       setYouthUnionPosition(res.profile.youthUnionPosition ?? "");
+      setGeneralEducationLevel(res.profile.generalEducationLevel ?? "");
+      setProfessionalQualification(res.profile.professionalQualification ?? "");
+      setPoliticalTheoryLevel(res.profile.politicalTheoryLevel ?? "");
+      setForeignLanguages(
+        (res.profile.foreignLanguages ?? []).map((f) => ({
+          kind: f.kind === "DEGREE" ? "DEGREE" : "CERTIFICATE",
+          language: f.language ?? "",
+          certificateType: f.certificateType ?? "",
+          score: f.score ?? "",
+          level: f.level ?? "",
+          issuedPlace: f.issuedPlace ?? "",
+          issuedDate: f.issuedDate ?? "",
+          certificateNumber: f.certificateNumber ?? "",
+        })),
+      );
+      setItCertificates(
+        (res.profile.itCertificates ?? []).map((c) => ({
+          certificateType: c.certificateType ?? "",
+          score: c.score ?? "",
+          issuedPlace: c.issuedPlace ?? "",
+          issuedDate: c.issuedDate ?? "",
+          certificateNumber: c.certificateNumber ?? "",
+        })),
+      );
+      setTrainingCertificates(
+        (res.profile.trainingCertificates ?? []).map((t) => ({
+          kind: t.kind === "CHUNG_CHI" ? "CHUNG_CHI" : "CHUNG_NHAN",
+          courseName: t.courseName ?? "",
+          issuer: t.issuer ?? "",
+          issuedPlace: t.issuedPlace ?? "",
+          issuedDate: t.issuedDate ?? "",
+          certificateNumber: t.certificateNumber ?? "",
+        })),
+      );
     }
   }, []);
 
@@ -205,6 +257,12 @@ export default function MemberDetailPage() {
           partyProbationaryOn: isPartyMember ? (partyProbationaryOn || null) : null,
           partyOfficialOn: isPartyMember ? (partyOfficialOn || null) : null,
           youthUnionPosition,
+          generalEducationLevel,
+          professionalQualification,
+          politicalTheoryLevel,
+          foreignLanguages: foreignLanguages.filter((f) => f.language.trim()),
+          itCertificates: itCertificates.filter((c) => c.certificateType.trim()),
+          trainingCertificates: trainingCertificates.filter((t) => t.courseName.trim()),
         }),
       });
       applyLoadedMember(updated);
@@ -459,6 +517,23 @@ export default function MemberDetailPage() {
           <SocialLinksField items={socialEntries} onChange={setSocialEntries} disabled={!canEdit} />
         </div>
       </section>
+
+      {/* Trình độ phổ thông, chuyên môn, lý luận chính trị, ngoại ngữ, tin học & bồi dưỡng nghiệp vụ */}
+      <ProfileQualificationsSection
+        generalEducationLevel={generalEducationLevel}
+        onGeneralEducationLevelChange={setGeneralEducationLevel}
+        professionalQualification={professionalQualification}
+        onProfessionalQualificationChange={setProfessionalQualification}
+        politicalTheoryLevel={politicalTheoryLevel}
+        onPoliticalTheoryLevelChange={setPoliticalTheoryLevel}
+        foreignLanguages={foreignLanguages}
+        onForeignLanguagesChange={setForeignLanguages}
+        itCertificates={itCertificates}
+        onItCertificatesChange={setItCertificates}
+        trainingCertificates={trainingCertificates}
+        onTrainingCertificatesChange={setTrainingCertificates}
+        disabled={!canEdit}
+      />
 
       {/* Quá trình học tập, công tác (dạng từng giai đoạn) */}
       <section className="rounded-xl border border-slate-200 bg-white p-5">

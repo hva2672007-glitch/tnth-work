@@ -17,7 +17,11 @@ export type FilePurpose =
   | "CONDUCT_EVIDENCE"
   | "COUNCIL_DOCUMENT"
   | "INITIATIVE"
-  | "GRAPHIC_ASSET";
+  | "GRAPHIC_ASSET"
+  | "MEETING_ATTACHMENT"
+  | "MEETING_MINUTES"
+  | "DOCUMENT_ARCHIVE"
+  | "CHAT_ATTACHMENT";
 
 export interface StorageAdapter {
   open(storageKey: string): Promise<{ stream: ReadStream; sizeBytes: number }>;
@@ -106,6 +110,10 @@ export function validateFileName(
 
   if (purpose === "AVATAR" && !AVATAR_EXTENSIONS.has(ext)) {
     throw new AppError(415, "INVALID_AVATAR_TYPE", "Ảnh đại diện chỉ hỗ trợ PNG, JPG, JPEG hoặc WebP.");
+  }
+
+  if (purpose === "MEETING_MINUTES" && ext !== "pdf") {
+    throw new AppError(415, "INVALID_MINUTES_TYPE", "Biên bản cuộc họp bắt buộc định dạng PDF (.pdf).");
   }
 
   const meta = ALLOWED_EXTENSIONS[ext];

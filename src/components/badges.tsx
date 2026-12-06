@@ -128,6 +128,8 @@ export function RoleBadge({ role }: { role: MemberRole }) {
     MEMBER: "bg-slate-100 text-slate-700 border border-slate-200",
     COLLABORATOR: "bg-teal-50 text-teal-800 border border-teal-200",
     OBSERVER: "bg-amber-50 text-amber-800 border border-amber-300",
+    CHIEF_SECRETARY: "bg-violet-100 text-violet-900 border border-violet-300",
+    DEPUTY_SECRETARY: "bg-fuchsia-50 text-fuchsia-800 border border-fuchsia-200",
   };
   return (
     <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${styles[role]}`}>

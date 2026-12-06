@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
+  Archive,
   ArrowLeft,
   ArrowRightLeft,
   CalendarClock,
@@ -219,7 +220,7 @@ type ModalMode =
 
 export default function MissionDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { actor } = useAuth();
+  const { actor, capabilities } = useAuth();
 
   const [mission, setMission] = useState<MissionDetail | null>(null);
   const [channels, setChannels] = useState<ChannelOption[]>([]);
@@ -836,6 +837,39 @@ export default function MissionDetailPage() {
                 className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
               >
                 <PlayCircle className="h-3.5 w-3.5" /> Tiếp tục triển khai
+              </button>
+            )}
+
+            {mission.status === "COMPLETED" && capabilities?.canManageArchive && (
+              <button
+                type="button"
+                onClick={() => {
+                  const defaultBlock =
+                    mission.confidentiality === "TOP_SECRET"
+                      ? "TOP_SECRET"
+                      : mission.confidentiality === "CONFIDENTIAL"
+                        ? "CONFIDENTIAL"
+                        : "GENERAL_MINUTES";
+                  const blockLabel =
+                    defaultBlock === "TOP_SECRET"
+                      ? "Tài liệu Tuyệt mật"
+                      : defaultBlock === "CONFIDENTIAL"
+                        ? "Tài liệu Mật"
+                        : "Biên bản & tài liệu chung";
+                  if (!window.confirm(`Lưu toàn bộ sản phẩm đã duyệt của nhiệm vụ ${mission.code} vào Kho tài liệu (${blockLabel})?`)) return;
+                  void runAction(
+                    async () => {
+                      await apiFetch("/api/v1/archive", {
+                        method: "POST",
+                        body: JSON.stringify({ missionId: mission.id, block: defaultBlock }),
+                      });
+                    },
+                    `Đã lưu nhiệm vụ ${mission.code} vào Kho tài liệu (${blockLabel}).`,
+                  );
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+              >
+                <Archive className="h-3.5 w-3.5" /> Lưu Kho tài liệu
               </button>
             )}
 
