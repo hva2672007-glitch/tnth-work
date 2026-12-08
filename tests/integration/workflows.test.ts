@@ -47,6 +47,7 @@ import {
 } from "@/server/kpi-extras/service";
 import {
   addTaskToMission,
+  assignDraftMission,
   assignTaskMembers,
   assignmentAction,
   cancelTask,
@@ -59,6 +60,7 @@ import {
   requestDeadlineExtension,
   resolveDeadlineExtension,
   updateMission,
+  updateTask,
   updateTaskDependencies,
 } from "@/server/missions/workflow";
 import {
@@ -1423,5 +1425,65 @@ describe("Integration End-to-End theo kịch bản mục 18.3", () => {
       [multiMission.id],
     );
     expect(auditRows).toHaveLength(1);
+  });
+
+  it("Kịch bản 17: Lưu nháp nhiệm vụ -> chỉnh sửa đầy đủ thông tin nhiệm vụ & task (kể cả đổi tổ, đổi deadline không cần lý do) -> công bố giao nhiệm vụ", async () => {
+    const due1 = new Date(Date.now() + 24 * 3600_000).toISOString();
+    const due2 = new Date(Date.now() + 72 * 3600_000).toISOString();
+
+    const draft = await createMission(head, {
+      groupId: groupAId,
+      title: "Bản nháp công bố danh hiệu Học sinh 3 tốt",
+      description: "abc",
+      ownerId: head.memberId,
+      deadline: due1,
+      saveAsDraft: true,
+      tasks: [
+        { tempKey: "d1", title: "Nháp task ban đầu", ownerTeamId: teamNdId, deadline: due1, weight: 1, assigneeIds: [memNd.memberId] },
+      ],
+    });
+
+    const beforeEdit = await getMissionDetail(head, draft.id);
+    expect(beforeEdit.status).toBe("DRAFT");
+    expect(beforeEdit.tasks[0].status).toBe("DRAFT");
+
+    // Sửa thông tin nhiệm vụ nháp (đổi tên, mô tả, bảo mật, chỉ đạo, deadline mới mà không cần deadlineReason)
+    await updateMission(head, draft.id, {
+      version: beforeEdit.version,
+      title: "Công bố kết quả xét danh hiệu Học sinh 3 tốt cấp Trung ương",
+      description: "Biên tập tin bài, bộ ảnh chúc mừng và đăng tải đồng loạt theo chỉ đạo",
+      expectedOutcome: "01 bài tổng hợp + 05 ảnh chúc mừng",
+      confidentiality: "CONFIDENTIAL",
+      importance: "KEY",
+      directiveAuthorities: ["Phó Trưởng Ban Công tác Thanh thiếu nhi phụ trách chính"],
+      deadline: due2,
+    });
+
+    // Sửa trực tiếp task nháp: đổi tên, đổi tổ từ Nội dung -> Media, đổi trọng số, đổi sản phẩm yêu cầu & deadline
+    const taskId = beforeEdit.tasks[0].id;
+    await updateTask(head, taskId, {
+      title: "Thiết kế bộ ấn phẩm chúc mừng Học sinh 3 tốt",
+      deliverable: "Bộ 05 ảnh PNG + file Canva",
+      ownerTeamId: teamMediaId,
+      weight: 3,
+      deadline: due2,
+    });
+
+    const afterEdit = await getMissionDetail(head, draft.id);
+    expect(afterEdit.title).toBe("Công bố kết quả xét danh hiệu Học sinh 3 tốt cấp Trung ương");
+    expect(afterEdit.confidentiality).toBe("CONFIDENTIAL");
+    expect(afterEdit.importance).toBe("KEY");
+    expect(afterEdit.teams.map((t) => t.id)).toEqual([teamMediaId]);
+    expect(afterEdit.tasks[0].title).toBe("Thiết kế bộ ấn phẩm chúc mừng Học sinh 3 tốt");
+    expect(afterEdit.tasks[0].ownerTeamId).toBe(teamMediaId);
+    expect(afterEdit.tasks[0].weight).toBe(3);
+    expect(afterEdit.tasks[0].deliverable).toBe("Bộ 05 ảnh PNG + file Canva");
+
+    // Công bố (Giao nhiệm vụ ngay) từ bản nháp sau khi đã hoàn thiện
+    const published = await assignDraftMission(head, draft.id);
+    expect(published.status).toBe("ASSIGNED");
+    const afterPublish = await getMissionDetail(head, draft.id);
+    expect(afterPublish.status).toBe("ASSIGNED");
+    expect(afterPublish.tasks[0].status).toBe("ASSIGNED");
   });
 });

@@ -799,6 +799,12 @@ export async function assignDraftMission(actor: AuthActor, missionId: string, re
       `UPDATE tasks SET status = 'ASSIGNED', updated_at = now() WHERE mission_id = $1 AND status = 'DRAFT'`,
       [missionId],
     );
+    await tx.query(
+      `UPDATE task_assignments
+       SET assigned_at = now(), updated_at = now()
+       WHERE task_id IN (SELECT id FROM tasks WHERE mission_id = $1) AND status = 'PENDING'`,
+      [missionId],
+    );
 
     const assignees = await tx.query<{ member_id: string; task_title: string }>(
       `SELECT ta.member_id, t.title AS task_title
@@ -1656,12 +1662,17 @@ export async function updateMission(
   missionId: string,
   input: {
     version: number;
+    groupId?: string;
+    ownerId?: string;
     title?: string;
     description?: string;
     expectedOutcome?: string;
     refs?: { label: string; url: string }[];
+    directiveAuthorities?: string[];
+    confidentiality?: ConfidentialityLevel;
     importance?: ImportanceLevel;
     urgency?: UrgencyLevel;
+    completionMode?: CompletionMode;
     deadline?: string;
     deadlineReason?: string;
   },
@@ -1688,38 +1699,96 @@ export async function updateMission(
       missionTeamIds: teams.rows.map((t) => t.team_id),
     });
 
+    if (mission.status === "COMPLETED" || mission.status === "CANCELLED") {
+      throw new AppError(409, "MISSION_CLOSED", "Nhiệm vụ đã hoàn thành hoặc đã hủy, không thể chỉnh sửa.");
+    }
+
     if (mission.version !== input.version) {
       throw new AppError(409, "VERSION_CONFLICT", "Dữ liệu đã được cập nhật bởi người khác. Vui lòng tải lại.");
     }
 
-    const oldDeadlineIso = new Date(mission.deadline_current).toISOString();
-    const newDeadlineIso = input.deadline ? new Date(input.deadline).toISOString() : oldDeadlineIso;
-    const deadlineChanged = input.deadline && newDeadlineIso !== oldDeadlineIso;
+    if (input.groupId) {
+      const gRes = await tx.query<{ id: string }>(
+        `SELECT id FROM task_groups WHERE id = $1 AND active = true`,
+        [input.groupId],
+      );
+      if (!gRes.rows[0]) {
+        throw new AppError(400, "INVALID_GROUP", "Khối nhiệm vụ không tồn tại hoặc đã ngừng hoạt động.");
+      }
+    }
 
-    if (deadlineChanged && !input.deadlineReason?.trim()) {
+    if (input.ownerId) {
+      const oRes = await tx.query<{ id: string }>(
+        `SELECT id FROM members WHERE id = $1 AND access_enabled = true AND archived_at IS NULL AND role <> 'OBSERVER'`,
+        [input.ownerId],
+      );
+      if (!oRes.rows[0]) {
+        throw new AppError(400, "INVALID_OWNER", "Người chủ trì không hợp lệ.");
+      }
+    }
+
+    if (input.completionMode === "PUBLICATIONS_ONLY") {
+      requirePermission(
+        actor,
+        "mission.publications_only_mode",
+        {},
+        "Chỉ Ban lãnh đạo (01–02) được chọn chế độ hoàn thành theo link đăng tải.",
+      );
+    }
+
+    const isDraft = mission.status === "DRAFT";
+    const oldDeadlineIso = new Date(mission.deadline_current).toISOString();
+    let newDeadlineIso = oldDeadlineIso;
+    if (input.deadline) {
+      const parsedDue = new Date(input.deadline);
+      if (Number.isNaN(parsedDue.getTime())) {
+        throw new AppError(400, "INVALID_DEADLINE", "Thời hạn nhiệm vụ không hợp lệ.");
+      }
+      newDeadlineIso = parsedDue.toISOString();
+    }
+    const deadlineChanged = Boolean(input.deadline && newDeadlineIso !== oldDeadlineIso);
+
+    if (deadlineChanged && !isDraft && !input.deadlineReason?.trim()) {
       throw new AppError(400, "DEADLINE_REASON_REQUIRED", "Vui lòng ghi rõ lý do khi thay đổi thời hạn nhiệm vụ.");
     }
 
+    const cleanDirectives =
+      input.directiveAuthorities !== undefined
+        ? JSON.stringify([...new Set(input.directiveAuthorities.map((s) => s.trim()).filter(Boolean))])
+        : null;
+
     const upd = await tx.query<{ version: number }>(
       `UPDATE missions
-       SET title = COALESCE($1, title),
-           description = COALESCE($2, description),
-           expected_outcome = COALESCE($3, expected_outcome),
-           refs = COALESCE($4::jsonb, refs),
-           importance = COALESCE($5, importance),
-           urgency = COALESCE($6, urgency),
-           deadline_current = $7,
+       SET group_id = COALESCE($1, group_id),
+           owner_id = COALESCE($2, owner_id),
+           title = COALESCE($3, title),
+           description = COALESCE($4, description),
+           expected_outcome = COALESCE($5, expected_outcome),
+           refs = COALESCE($6::jsonb, refs),
+           directive_authorities = COALESCE($7::jsonb, directive_authorities),
+           confidentiality = COALESCE($8, confidentiality),
+           importance = COALESCE($9, importance),
+           urgency = COALESCE($10, urgency),
+           completion_mode = COALESCE($11, completion_mode),
+           deadline_original = CASE WHEN $12 THEN $13 ELSE deadline_original END,
+           deadline_current = $13,
            version = version + 1,
            updated_at = now()
-       WHERE id = $8 AND version = $9
+       WHERE id = $14 AND version = $15
        RETURNING version`,
       [
+        input.groupId ?? null,
+        input.ownerId ?? null,
         input.title?.trim() ?? null,
         input.description?.trim() ?? null,
-        input.expectedOutcome?.trim() ?? null,
+        input.expectedOutcome !== undefined ? input.expectedOutcome.trim() : null,
         input.refs ? JSON.stringify(input.refs) : null,
+        cleanDirectives,
+        input.confidentiality ?? null,
         input.importance ?? null,
         input.urgency ?? null,
+        input.completionMode ?? null,
+        isDraft && deadlineChanged,
         newDeadlineIso,
         missionId,
         input.version,
@@ -1729,7 +1798,7 @@ export async function updateMission(
       throw new AppError(409, "VERSION_CONFLICT", "Dữ liệu đã được cập nhật bởi người khác. Vui lòng tải lại.");
     }
 
-    if (deadlineChanged) {
+    if (deadlineChanged && !isDraft) {
       await tx.query(
         `INSERT INTO deadline_history (mission_id, old_deadline, new_deadline, reason, changed_by)
          VALUES ($1, $2, $3, $4, $5)`,
@@ -1747,7 +1816,7 @@ export async function updateMission(
           targetType: "MISSION",
           targetId: missionId,
           title: `Thay đổi thời hạn nhiệm vụ ${mission.code}`,
-          message: `${actor.displayName} đã điều chỉnh thời hạn nhiệm vụ "${mission.title}". Lý do: ${input.deadlineReason!.trim()}`,
+          message: `${actor.displayName} đã điều chỉnh thời hạn nhiệm vụ "${input.title?.trim() || mission.title}". Lý do: ${input.deadlineReason!.trim()}`,
           link: `/missions/${missionId}`,
         },
         tx,
@@ -1758,10 +1827,11 @@ export async function updateMission(
       {
         missionId,
         actorId: actor.memberId,
-        action: deadlineChanged ? "MISSION_DEADLINE_CHANGED" : "MISSION_UPDATED",
-        summary: deadlineChanged
-          ? `${actor.displayName} đã đổi deadline nhiệm vụ (${input.deadlineReason!.trim()}).`
-          : `${actor.displayName} đã cập nhật thông tin nhiệm vụ.`,
+        action: deadlineChanged && !isDraft ? "MISSION_DEADLINE_CHANGED" : "MISSION_UPDATED",
+        summary:
+          deadlineChanged && !isDraft
+            ? `${actor.displayName} đã đổi deadline nhiệm vụ (${input.deadlineReason!.trim()}).`
+            : `${actor.displayName} đã chỉnh sửa thông tin nhiệm vụ${isDraft ? " nháp" : ""}.`,
       },
       tx,
     );
@@ -1771,7 +1841,7 @@ export async function updateMission(
         action: "MISSION_UPDATED",
         targetType: "MISSION",
         targetId: missionId,
-        safeDiff: { deadlineChanged, oldDeadlineIso, newDeadlineIso },
+        safeDiff: { isDraft, deadlineChanged, oldDeadlineIso, newDeadlineIso },
         requestId,
       },
       tx,
@@ -3862,5 +3932,222 @@ export async function deleteMission(
     );
 
     return { missionId, code: mission.code, deleted: true as const };
+  });
+}
+
+/** Chỉnh sửa thông tin 1 task (dùng được cho cả task Nháp lẫn task đang triển khai) */
+export async function updateTask(
+  actor: AuthActor,
+  taskId: string,
+  input: {
+    title?: string;
+    description?: string;
+    deliverable?: string;
+    ownerTeamId?: string;
+    reviewerId?: string | null;
+    weight?: number;
+    submissionMode?: SubmissionMode;
+    deadline?: string;
+    deadlineReason?: string;
+  },
+  requestId?: string,
+) {
+  return withTransaction(async (tx) => {
+    const tRes = await tx.query<{
+      id: string;
+      code: string;
+      title: string;
+      status: TaskStatus;
+      owner_team_id: string;
+      owner_id: string;
+      deadline_current: Date;
+      mission_id: string;
+      mission_code: string;
+      mission_status: MissionStatus;
+      mission_creator_id: string;
+      mission_owner_id: string;
+      mission_deadline_current: Date;
+    }>(
+      `SELECT t.id, t.code, t.title, t.status, t.owner_team_id, t.owner_id, t.deadline_current,
+              m.id AS mission_id, m.code AS mission_code, m.status AS mission_status,
+              m.creator_id AS mission_creator_id, m.owner_id AS mission_owner_id,
+              m.deadline_current AS mission_deadline_current
+       FROM tasks t
+       JOIN missions m ON m.id = t.mission_id
+       WHERE t.id = $1`,
+      [taskId],
+    );
+    const task = tRes.rows[0];
+    if (!task) throw new AppError(404, "TASK_NOT_FOUND", "Không tìm thấy task.");
+
+    const canManage =
+      isBoardLeadership(actor.role) ||
+      (isTeamLeadership(actor.role) &&
+        (actor.leadTeamIds.includes(task.owner_team_id) ||
+          task.owner_id === actor.memberId ||
+          task.mission_creator_id === actor.memberId ||
+          task.mission_owner_id === actor.memberId));
+    if (!canManage) {
+      throw new AppError(403, "FORBIDDEN", "Bạn không có quyền chỉnh sửa task này.");
+    }
+    if (task.mission_status === "COMPLETED" || task.mission_status === "CANCELLED") {
+      throw new AppError(409, "MISSION_CLOSED", "Nhiệm vụ đã hoàn thành hoặc đã hủy, không thể chỉnh sửa task.");
+    }
+    if (task.status === "COMPLETED" || task.status === "CANCELLED") {
+      throw new AppError(409, "TASK_CLOSED", "Task đã hoàn thành hoặc đã hủy, không thể chỉnh sửa.");
+    }
+
+    const nextTeamId = input.ownerTeamId ?? task.owner_team_id;
+    if (input.ownerTeamId && input.ownerTeamId !== task.owner_team_id) {
+      if (isTeamLeadership(actor.role) && !actor.leadTeamIds.includes(input.ownerTeamId)) {
+        throw new AppError(403, "TEAM_SCOPE_FORBIDDEN", "Bạn chỉ có thể chuyển task sang tổ mình phụ trách.");
+      }
+      const teamOk = await tx.query<{ id: string }>(
+        `SELECT id FROM teams WHERE id = $1 AND active = true`,
+        [input.ownerTeamId],
+      );
+      if (!teamOk.rows[0]) {
+        throw new AppError(400, "INVALID_TEAM", "Tổ phụ trách không tồn tại hoặc đã ngừng hoạt động.");
+      }
+    }
+
+    const isDraft = task.status === "DRAFT" || task.mission_status === "DRAFT";
+    const oldDeadlineIso = new Date(task.deadline_current).toISOString();
+    let newDeadlineIso = oldDeadlineIso;
+    if (input.deadline) {
+      const parsed = new Date(input.deadline);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new AppError(400, "INVALID_TASK_DEADLINE", "Thời hạn task không hợp lệ.");
+      }
+      if (!isDraft && parsed.getTime() > new Date(task.mission_deadline_current).getTime()) {
+        throw new AppError(
+          400,
+          "TASK_DEADLINE_EXCEEDS_MISSION",
+          "Thời hạn task không được vượt quá hạn chung của nhiệm vụ.",
+        );
+      }
+      newDeadlineIso = parsed.toISOString();
+    }
+    const deadlineChanged = Boolean(input.deadline && newDeadlineIso !== oldDeadlineIso);
+
+    const hasReviewerUpdate = input.reviewerId !== undefined;
+    let resolvedReviewerId: string | null | undefined = input.reviewerId;
+    if (hasReviewerUpdate && input.reviewerId) {
+      const rOk = await tx.query<{ id: string }>(
+        `SELECT id FROM members WHERE id = $1 AND access_enabled = true AND archived_at IS NULL`,
+        [input.reviewerId],
+      );
+      if (!rOk.rows[0]) {
+        throw new AppError(400, "INVALID_REVIEWER", "Người nghiệm thu không hợp lệ.");
+      }
+    } else if (!hasReviewerUpdate && input.ownerTeamId && input.ownerTeamId !== task.owner_team_id) {
+      // Nếu đổi tổ phụ trách mà không chỉ định reviewer mới -> tự gợi ý lãnh đạo tổ mới
+      const leadRes = await tx.query<{ member_id: string }>(
+        `SELECT tm.member_id FROM team_memberships tm
+         JOIN members m ON m.id = tm.member_id
+         WHERE tm.team_id = $1 AND tm.effective_to IS NULL
+           AND tm.team_title IN ('LEADER', 'DEPUTY_LEADER')
+           AND m.access_enabled = true AND m.activity_status = 'ACTIVE'
+         ORDER BY CASE WHEN tm.team_title = 'LEADER' THEN 1 ELSE 2 END
+         LIMIT 1`,
+        [nextTeamId],
+      );
+      resolvedReviewerId = leadRes.rows[0]?.member_id ?? null;
+    }
+
+    await tx.query(
+      `UPDATE tasks
+       SET title = COALESCE($1, title),
+           description = COALESCE($2, description),
+           deliverable = COALESCE($3, deliverable),
+           owner_team_id = $4,
+           reviewer_id = CASE WHEN $5 THEN $6 ELSE reviewer_id END,
+           weight = COALESCE($7, weight),
+           submission_mode = COALESCE($8, submission_mode),
+           deadline_original = CASE WHEN $9 THEN $10 ELSE deadline_original END,
+           deadline_current = $10,
+           version = version + 1,
+           updated_at = now()
+       WHERE id = $11`,
+      [
+        input.title?.trim() ?? null,
+        input.description !== undefined ? input.description.trim() : null,
+        input.deliverable !== undefined ? input.deliverable.trim() : null,
+        nextTeamId,
+        resolvedReviewerId !== undefined,
+        resolvedReviewerId ?? null,
+        input.weight ?? null,
+        input.submissionMode ?? null,
+        isDraft && deadlineChanged,
+        newDeadlineIso,
+        taskId,
+      ],
+    );
+
+    // Đồng bộ mission_teams nếu đổi tổ phụ trách của task
+    if (nextTeamId !== task.owner_team_id) {
+      await tx.query(
+        `INSERT INTO mission_teams (mission_id, team_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [task.mission_id, nextTeamId],
+      );
+      const oldTeamStillUsed = await tx.query<{ id: string }>(
+        `SELECT id FROM tasks WHERE mission_id = $1 AND owner_team_id = $2 LIMIT 1`,
+        [task.mission_id, task.owner_team_id],
+      );
+      if (oldTeamStillUsed.rows.length === 0) {
+        await tx.query(`DELETE FROM mission_teams WHERE mission_id = $1 AND team_id = $2`, [
+          task.mission_id,
+          task.owner_team_id,
+        ]);
+      }
+    }
+
+    if (deadlineChanged) {
+      if (isDraft) {
+        await tx.query(
+          `UPDATE task_assignments
+           SET original_deadline = $1, evaluation_deadline = $1, updated_at = now()
+           WHERE task_id = $2 AND status IN ('PENDING', 'ACCEPTED', 'REVISION_REQUIRED')`,
+          [newDeadlineIso, taskId],
+        );
+      } else {
+        const cleanReason = input.deadlineReason?.trim() || "Điều chỉnh thời hạn khi cập nhật task";
+        await tx.query(
+          `UPDATE task_assignments
+           SET evaluation_deadline = $1, version = version + 1, updated_at = now()
+           WHERE task_id = $2 AND status IN ('PENDING', 'ACCEPTED', 'REVISION_REQUIRED')`,
+          [newDeadlineIso, taskId],
+        );
+        await tx.query(
+          `INSERT INTO deadline_history (mission_id, task_id, old_deadline, new_deadline, reason, changed_by)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [task.mission_id, taskId, oldDeadlineIso, newDeadlineIso, cleanReason, actor.memberId],
+        );
+      }
+    }
+
+    await writeActivity(
+      {
+        missionId: task.mission_id,
+        taskId,
+        actorId: actor.memberId,
+        action: "TASK_UPDATED",
+        summary: `${actor.displayName} đã chỉnh sửa thông tin task ${task.code} ("${input.title?.trim() || task.title}").`,
+      },
+      tx,
+    );
+    await writeAudit(
+      {
+        actorId: actor.memberId,
+        action: "TASK_UPDATED",
+        targetType: "TASK",
+        targetId: taskId,
+        safeDiff: { code: task.code, teamChanged: nextTeamId !== task.owner_team_id, deadlineChanged },
+        requestId,
+      },
+      tx,
+    );
+
+    return { taskId, missionId: task.mission_id, updated: true as const };
   });
 }

@@ -8,12 +8,17 @@ export const runtime = "nodejs";
 
 const PatchMissionSchema = z.object({
   version: z.number().int().min(1),
-  title: z.string().min(3).max(240).optional(),
-  description: z.string().min(3).max(8000).optional(),
+  groupId: z.string().uuid().optional(),
+  ownerId: z.string().uuid().optional(),
+  title: z.string().trim().min(3, "Tên nhiệm vụ tối thiểu 3 ký tự.").max(240).optional(),
+  description: z.string().trim().min(3, "Mô tả yêu cầu tối thiểu 3 ký tự.").max(8000).optional(),
   expectedOutcome: z.string().max(4000).optional(),
-  refs: z.array(z.object({ label: z.string().min(1), url: z.string().url() })).optional(),
+  refs: z.array(z.object({ label: z.string().min(1), url: z.string().url("Link tài liệu tham chiếu không hợp lệ.") })).optional(),
+  directiveAuthorities: z.array(z.string().min(1).max(200)).max(20).optional(),
+  confidentiality: z.enum(["NORMAL", "CONFIDENTIAL", "TOP_SECRET"]).optional(),
   importance: z.enum(["KEY", "NORMAL"]).optional(),
   urgency: z.enum(["FLASH", "VERY_URGENT", "URGENT", "NORMAL"]).optional(),
+  completionMode: z.enum(["TASKS_ONLY", "TASKS_AND_PUBLICATIONS", "PUBLICATIONS_ONLY"]).optional(),
   deadline: z.string().optional(),
   deadlineReason: z.string().max(500).optional(),
 });

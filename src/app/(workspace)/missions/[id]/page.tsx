@@ -16,6 +16,7 @@ import {
   Link2,
   MessageSquare,
   PauseCircle,
+  Pencil,
   PlayCircle,
   Plus,
   RotateCcw,
@@ -33,7 +34,10 @@ import { useAuth } from "@/components/app-shell";
 import { ConfidentialityBadge, ImportanceBadge, StatusBadge, UrgencyBadge, WorkloadBadge, type WorkloadLevelUi } from "@/components/badges";
 import {
   COMPLETION_MODE_LABELS,
+  CONFIDENTIALITY_LABELS,
+  DIRECTIVE_AUTHORITIES,
   MAX_REVISION_RETURNS,
+  URGENCY_LABELS,
   WEIGHT_OPTIONS,
   type CompletionMode,
   type ConfidentialityLevel,
@@ -47,6 +51,7 @@ import { formatVnDateTime, isoToVnLocalInput, vnLocalInputToIso } from "@/lib/da
 interface MissionDetail {
   id: string;
   code: string;
+  groupId: string;
   groupName: string;
   title: string;
   description: string;
@@ -55,6 +60,7 @@ interface MissionDetail {
   directiveAuthorities?: string[];
   confidentiality?: ConfidentialityLevel;
   observerMode?: boolean;
+  ownerId: string;
   ownerName: string;
   creatorName: string;
   status: MissionStatus;
@@ -87,6 +93,7 @@ interface MissionDetail {
     ownerTeamId: string;
     ownerTeamName: string;
     ownerName: string;
+    reviewerId: string | null;
     reviewerName: string | null;
     submissionMode: SubmissionMode;
     weight: number;
@@ -227,12 +234,43 @@ export default function MissionDetailPage() {
   const { actor, capabilities } = useAuth();
 
   const [mission, setMission] = useState<MissionDetail | null>(null);
+  const [groups, setGroups] = useState<Array<{ id: string; name: string }>>([]);
   const [channels, setChannels] = useState<ChannelOption[]>([]);
   const [teams, setTeams] = useState<TeamOption[]>([]);
   const [members, setMembers] = useState<MemberCandidate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Chỉnh sửa thông tin nhiệm vụ (Nháp & đang triển khai)
+  const [showEditMission, setShowEditMission] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editGroupId, setEditGroupId] = useState("");
+  const [editOwnerId, setEditOwnerId] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editOutcome, setEditOutcome] = useState("");
+  const [editDeadlineLocal, setEditDeadlineLocal] = useState("");
+  const [editDeadlineReason, setEditDeadlineReason] = useState("");
+  const [editImportance, setEditImportance] = useState<ImportanceLevel>("NORMAL");
+  const [editUrgency, setEditUrgency] = useState<UrgencyLevel>("NORMAL");
+  const [editConfidentiality, setEditConfidentiality] = useState<ConfidentialityLevel>("NORMAL");
+  const [editCompletionMode, setEditCompletionMode] = useState<CompletionMode>("TASKS_ONLY");
+  const [editDirectives, setEditDirectives] = useState<string[]>([]);
+  const [editRefs, setEditRefs] = useState<Array<{ label: string; url: string }>>([]);
+  const [savingMission, setSavingMission] = useState(false);
+
+  // Chỉnh sửa trực tiếp từng task
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTaskTitle, setEditTaskTitle] = useState("");
+  const [editTaskDesc, setEditTaskDesc] = useState("");
+  const [editTaskDeliverable, setEditTaskDeliverable] = useState("");
+  const [editTaskTeamId, setEditTaskTeamId] = useState("");
+  const [editTaskReviewerId, setEditTaskReviewerId] = useState("");
+  const [editTaskWeight, setEditTaskWeight] = useState(1);
+  const [editTaskSubMode, setEditTaskSubMode] = useState<SubmissionMode>("INDIVIDUAL");
+  const [editTaskDeadlineLocal, setEditTaskDeadlineLocal] = useState("");
+  const [editTaskDeadlineReason, setEditTaskDeadlineReason] = useState("");
+  const [savingTask, setSavingTask] = useState(false);
 
   // Modal phân công / giao tiếp xuống mem / chuyển giao
   const [modal, setModal] = useState<ModalMode | null>(null);
@@ -332,6 +370,7 @@ export default function MissionDetailPage() {
         void loadMembersWithWorkload();
       }
     });
+    apiFetch<Array<{ id: string; name: string }>>("/api/v1/groups").then(setGroups).catch(() => {});
     apiFetch<ChannelOption[]>("/api/v1/channels").then(setChannels).catch(() => {});
     apiFetch<TeamOption[]>("/api/v1/teams").then(setTeams).catch(() => {});
     return () => {
@@ -348,6 +387,122 @@ export default function MissionDetailPage() {
       await Promise.all([load(), loadMembersWithWorkload()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Thao tác thất bại.");
+    }
+  };
+
+  const openEditMission = () => {
+    if (!mission) return;
+    setEditTitle(mission.title);
+    setEditGroupId(mission.groupId);
+    setEditOwnerId(mission.ownerId);
+    setEditDesc(mission.description);
+    setEditOutcome(mission.expectedOutcome);
+    setEditDeadlineLocal(isoToVnLocalInput(new Date(mission.deadlineCurrent)));
+    setEditDeadlineReason("");
+    setEditImportance(mission.importance);
+    setEditUrgency(mission.urgency);
+    setEditConfidentiality(mission.confidentiality ?? "NORMAL");
+    setEditCompletionMode(mission.completionMode);
+    setEditDirectives(mission.directiveAuthorities ?? []);
+    setEditRefs(mission.refs ?? []);
+    setShowEditMission(true);
+  };
+
+  const handleSaveMission = async (assignAfterSave = false) => {
+    if (!mission) return;
+    if (editTitle.trim().length < 3 || editDesc.trim().length < 3) {
+      setError("Tên nhiệm vụ và mô tả yêu cầu tối thiểu 3 ký tự.");
+      return;
+    }
+    const newDueIso = vnLocalInputToIso(editDeadlineLocal);
+    const oldDueIso = new Date(mission.deadlineCurrent).toISOString();
+    const deadlineChanged = newDueIso !== oldDueIso;
+    if (deadlineChanged && mission.status !== "DRAFT" && !editDeadlineReason.trim()) {
+      setError("Vui lòng nhập lý do khi thay đổi thời hạn nhiệm vụ đã giao.");
+      return;
+    }
+
+    setSavingMission(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiFetch(`/api/v1/missions/${mission.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          version: mission.version,
+          groupId: editGroupId || undefined,
+          ownerId: editOwnerId || undefined,
+          title: editTitle.trim(),
+          description: editDesc.trim(),
+          expectedOutcome: editOutcome.trim(),
+          refs: editRefs.filter((r) => r.url.trim()),
+          directiveAuthorities: editDirectives,
+          confidentiality: editConfidentiality,
+          importance: editImportance,
+          urgency: editUrgency,
+          completionMode: editCompletionMode,
+          deadline: deadlineChanged ? newDueIso : undefined,
+          deadlineReason: deadlineChanged ? editDeadlineReason.trim() : undefined,
+        }),
+      });
+      if (assignAfterSave && mission.status === "DRAFT") {
+        await apiFetch(`/api/v1/missions/${mission.id}/assign`, { method: "POST" });
+        setNotice("Đã lưu chỉnh sửa và công bố giao nhiệm vụ thành công!");
+      } else {
+        setNotice("Đã lưu chỉnh sửa thông tin nhiệm vụ.");
+      }
+      setShowEditMission(false);
+      await Promise.all([load(), loadMembersWithWorkload()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể cập nhật thông tin nhiệm vụ.");
+    } finally {
+      setSavingMission(false);
+    }
+  };
+
+  const openEditTask = (task: MissionDetail["tasks"][number]) => {
+    setEditingTaskId(task.id);
+    setEditTaskTitle(task.title);
+    setEditTaskDesc(task.description);
+    setEditTaskDeliverable(task.deliverable);
+    setEditTaskTeamId(task.ownerTeamId);
+    setEditTaskReviewerId(task.reviewerId ?? "");
+    setEditTaskWeight(task.weight);
+    setEditTaskSubMode(task.submissionMode);
+    setEditTaskDeadlineLocal(isoToVnLocalInput(new Date(task.deadlineCurrent)));
+    setEditTaskDeadlineReason("");
+  };
+
+  const handleSaveTask = async (taskId: string) => {
+    if (editTaskTitle.trim().length < 2) {
+      setError("Tên task tối thiểu 2 ký tự.");
+      return;
+    }
+    setSavingTask(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiFetch(`/api/v1/tasks/${taskId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: editTaskTitle.trim(),
+          description: editTaskDesc.trim(),
+          deliverable: editTaskDeliverable.trim(),
+          ownerTeamId: editTaskTeamId || undefined,
+          reviewerId: editTaskReviewerId ? editTaskReviewerId : null,
+          weight: editTaskWeight,
+          submissionMode: editTaskSubMode,
+          deadline: editTaskDeadlineLocal ? vnLocalInputToIso(editTaskDeadlineLocal) : undefined,
+          deadlineReason: editTaskDeadlineReason.trim() || undefined,
+        }),
+      });
+      setEditingTaskId(null);
+      setNotice("Đã cập nhật thông tin task.");
+      await Promise.all([load(), loadMembersWithWorkload()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể cập nhật thông tin task.");
+    } finally {
+      setSavingTask(false);
     }
   };
 
@@ -735,6 +890,16 @@ export default function MissionDetailPage() {
           </div>
 
           <div className="flex flex-wrap gap-2">
+            {mission.permissions.canManage && !["COMPLETED", "CANCELLED"].includes(mission.status) && (
+              <button
+                type="button"
+                onClick={() => (showEditMission ? setShowEditMission(false) : openEditMission())}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+              >
+                <Pencil className="h-3.5 w-3.5" /> {showEditMission ? "Đóng chỉnh sửa" : "Chỉnh sửa nhiệm vụ"}
+              </button>
+            )}
+
             {mission.status === "DRAFT" && mission.permissions.canManage && (
               <button
                 type="button"
@@ -992,6 +1157,270 @@ export default function MissionDetailPage() {
             </div>
           )}
         </div>
+
+        {/* Form chỉnh sửa thông tin nhiệm vụ (dùng được cho cả Nháp và nhiệm vụ đang triển khai) */}
+        {showEditMission && mission.permissions.canManage && (
+          <div className="mt-4 space-y-4 rounded-xl border border-blue-200 bg-blue-50/40 p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-bold text-blue-950">
+                Chỉnh sửa thông tin nhiệm vụ {mission.status === "DRAFT" ? "(Bản nháp — chỉnh xong có thể Lưu & Giao ngay)" : ""}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEditMission(false)}
+                className="text-xs text-slate-500 hover:text-slate-800"
+              >
+                Đóng
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="sm:col-span-2 lg:col-span-3">
+                <label className="mb-1 block font-semibold text-slate-700">Tên nhiệm vụ *</label>
+                <input
+                  type="text"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Khối nhiệm vụ</label>
+                <select
+                  value={editGroupId}
+                  onChange={(e) => setEditGroupId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Người chủ trì</label>
+                <select
+                  value={editOwnerId}
+                  onChange={(e) => setEditOwnerId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName} ({m.primaryTeam?.name ?? "Ban"})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Thời hạn nộp (giờ VN)</label>
+                <input
+                  type="datetime-local"
+                  value={editDeadlineLocal}
+                  onChange={(e) => setEditDeadlineLocal(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+
+              {mission.status !== "DRAFT" && (
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Lý do thay đổi thời hạn (chỉ cần nhập nếu thay đổi deadline)
+                  </label>
+                  <input
+                    type="text"
+                    value={editDeadlineReason}
+                    onChange={(e) => setEditDeadlineReason(e.target.value)}
+                    placeholder="Ghi lý do nếu bạn điều chỉnh thời hạn..."
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Mức độ khẩn</label>
+                <select
+                  value={editUrgency}
+                  onChange={(e) => setEditUrgency(e.target.value as UrgencyLevel)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  {(["NORMAL", "URGENT", "VERY_URGENT", "FLASH"] as UrgencyLevel[]).map((u) => (
+                    <option key={u} value={u}>
+                      {URGENCY_LABELS[u]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Mức độ quan trọng</label>
+                <select
+                  value={editImportance}
+                  onChange={(e) => setEditImportance(e.target.value as ImportanceLevel)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="NORMAL">Thông thường</option>
+                  <option value="KEY">Trọng tâm</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Mức độ bảo mật</label>
+                <select
+                  value={editConfidentiality}
+                  onChange={(e) => setEditConfidentiality(e.target.value as ConfidentialityLevel)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  {(["NORMAL", "CONFIDENTIAL", "TOP_SECRET"] as ConfidentialityLevel[]).map((c) => (
+                    <option key={c} value={c}>
+                      {CONFIDENTIALITY_LABELS[c].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-3">
+                <label className="mb-1 block font-semibold text-slate-700">Chế độ xác nhận hoàn thành</label>
+                <select
+                  value={editCompletionMode}
+                  onChange={(e) => setEditCompletionMode(e.target.value as CompletionMode)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:max-w-lg"
+                >
+                  <option value="TASKS_ONLY">{COMPLETION_MODE_LABELS.TASKS_ONLY}</option>
+                  <option value="TASKS_AND_PUBLICATIONS">{COMPLETION_MODE_LABELS.TASKS_AND_PUBLICATIONS}</option>
+                  {actor && ["HEAD", "ACTING_HEAD", "DEPUTY_INSPECTOR", "DEPUTY"].includes(actor.role) && (
+                    <option value="PUBLICATIONS_ONLY">{COMPLETION_MODE_LABELS.PUBLICATIONS_ONLY}</option>
+                  )}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-3">
+                <label className="mb-1 block font-semibold text-slate-700">Mô tả yêu cầu *</label>
+                <textarea
+                  rows={3}
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-3">
+                <label className="mb-1 block font-semibold text-slate-700">Đầu ra kỳ vọng</label>
+                <input
+                  type="text"
+                  value={editOutcome}
+                  onChange={(e) => setEditOutcome(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                />
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-3">
+                <label className="mb-1 block font-semibold text-slate-700">Chỉ đạo của</label>
+                <div className="flex flex-wrap gap-2">
+                  {DIRECTIVE_AUTHORITIES.map((authLabel) => {
+                    const checked = editDirectives.includes(authLabel);
+                    return (
+                      <label
+                        key={authLabel}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                          checked
+                            ? "border-indigo-300 bg-indigo-50 text-indigo-800"
+                            : "border-slate-200 bg-white text-slate-700"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setEditDirectives((prev) =>
+                              checked ? prev.filter((x) => x !== authLabel) : [...prev, authLabel],
+                            )
+                          }
+                        />
+                        <span>{authLabel}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="font-semibold text-slate-700">Tài liệu tham chiếu (Ref)</label>
+                  <button
+                    type="button"
+                    onClick={() => setEditRefs((prev) => [...prev, { label: "Tài liệu tham khảo", url: "" }])}
+                    className="text-[11px] font-semibold text-blue-700 hover:underline"
+                  >
+                    + Thêm link Ref
+                  </button>
+                </div>
+                {editRefs.map((r, i) => (
+                  <div key={i} className="grid gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={r.label}
+                      onChange={(e) =>
+                        setEditRefs((prev) => prev.map((it, idx) => (idx === i ? { ...it, label: e.target.value } : it)))
+                      }
+                      placeholder="Tên link"
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        type="url"
+                        value={r.url}
+                        onChange={(e) =>
+                          setEditRefs((prev) => prev.map((it, idx) => (idx === i ? { ...it, url: e.target.value } : it)))
+                        }
+                        placeholder="https://..."
+                        className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setEditRefs((prev) => prev.filter((_, idx) => idx !== i))}
+                        className="rounded border border-slate-200 bg-white px-2 text-red-600 hover:bg-red-50"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                disabled={savingMission}
+                onClick={() => void handleSaveMission(false)}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {savingMission ? "Đang lưu..." : "Lưu thay đổi"}
+              </button>
+              {mission.status === "DRAFT" && (
+                <button
+                  type="button"
+                  disabled={savingMission}
+                  onClick={() => void handleSaveMission(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" /> Lưu &amp; Giao nhiệm vụ ngay
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowEditMission(false)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+              >
+                Hủy
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Danh sách Task & Sản phẩm */}
@@ -1245,6 +1674,15 @@ export default function MissionDetailPage() {
 
                 {/* Nút thao tác cá nhân & điều phối ngay trên task */}
                 <div className="flex flex-wrap gap-2">
+                  {task.canManageTask && isTaskOpen && (
+                    <button
+                      type="button"
+                      onClick={() => (editingTaskId === task.id ? setEditingTaskId(null) : openEditTask(task))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Pencil className="h-3.5 w-3.5" /> {editingTaskId === task.id ? "Đóng sửa" : "Sửa task"}
+                    </button>
+                  )}
                   {task.canManageTask && isTaskOpen && mission.tasks.length > 1 && (
                     <button
                       type="button"
@@ -1449,6 +1887,143 @@ export default function MissionDetailPage() {
                       className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700"
                     >
                       Đóng
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Form chỉnh sửa thông tin task trực tiếp */}
+              {editingTaskId === task.id && task.canManageTask && isTaskOpen && (
+                <div className="mt-3 space-y-3 rounded-lg border border-blue-200 bg-blue-50/40 p-3 text-xs">
+                  <div className="font-bold text-blue-950">Chỉnh sửa thông tin task {task.code}</div>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <label className="mb-1 block font-medium text-slate-700">Tên task *</label>
+                      <input
+                        type="text"
+                        value={editTaskTitle}
+                        onChange={(e) => setEditTaskTitle(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-700">Tổ phụ trách chính</label>
+                      <select
+                        value={editTaskTeamId}
+                        onChange={(e) => setEditTaskTeamId(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        {availableTeamsForNewTask.map((tm) => (
+                          <option key={tm.id} value={tm.id}>
+                            {tm.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-700">Trọng số khối lượng</label>
+                      <select
+                        value={editTaskWeight}
+                        onChange={(e) => setEditTaskWeight(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        {WEIGHT_OPTIONS.map((w) => (
+                          <option key={w} value={w}>
+                            Trọng số {w}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-700">Deadline task (giờ VN)</label>
+                      <input
+                        type="datetime-local"
+                        value={editTaskDeadlineLocal}
+                        onChange={(e) => setEditTaskDeadlineLocal(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-700">Sản phẩm yêu cầu</label>
+                      <input
+                        type="text"
+                        value={editTaskDeliverable}
+                        onChange={(e) => setEditTaskDeliverable(e.target.value)}
+                        placeholder="Link Docs / Canva / PNG..."
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-700">Người nghiệm thu</label>
+                      <select
+                        value={editTaskReviewerId}
+                        onChange={(e) => setEditTaskReviewerId(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="">Tự chọn Lãnh đạo tổ phụ trách</option>
+                        {members
+                          .filter(
+                            (m) =>
+                              !["MEMBER", "COLLABORATOR", "OBSERVER", "CHIEF_SECRETARY", "DEPUTY_SECRETARY"].includes(
+                                m.role,
+                              ),
+                          )
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.displayName}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-700">Chế độ nộp sản phẩm</label>
+                      <select
+                        value={editTaskSubMode}
+                        onChange={(e) => setEditTaskSubMode(e.target.value as SubmissionMode)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="INDIVIDUAL">Nộp riêng từng người</option>
+                        <option value="SHARED">Nộp chung 1 sản phẩm nhóm</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <label className="mb-1 block font-medium text-slate-700">Ghi chú / Mô tả task</label>
+                      <textarea
+                        rows={2}
+                        value={editTaskDesc}
+                        onChange={(e) => setEditTaskDesc(e.target.value)}
+                        placeholder="Yêu cầu chi tiết riêng cho đầu việc này..."
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    {mission.status !== "DRAFT" && (
+                      <div className="sm:col-span-2 lg:col-span-3">
+                        <label className="mb-1 block font-medium text-slate-700">Lý do đổi deadline task (nếu có)</label>
+                        <input
+                          type="text"
+                          value={editTaskDeadlineReason}
+                          onChange={(e) => setEditTaskDeadlineReason(e.target.value)}
+                          placeholder="Chỉ cần nhập nếu thay đổi thời hạn task..."
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={savingTask || editTaskTitle.trim().length < 2}
+                      onClick={() => void handleSaveTask(task.id)}
+                      className="rounded-md bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      {savingTask ? "Đang lưu..." : "Lưu thay đổi task"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingTaskId(null)}
+                      className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700"
+                    >
+                      Hủy
                     </button>
                   </div>
                 </div>
