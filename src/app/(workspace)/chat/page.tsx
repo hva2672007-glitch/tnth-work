@@ -617,7 +617,7 @@ function ChatContent() {
                                   >
                                     {/* eslint-disable-next-line @next/next/no-img-element */}
                                     <img
-                                      src={`/api/v1/files/${att.id}/download`}
+                                      src={`/api/v1/files/${att.id}/download?inline=1`}
                                       alt={att.originalName}
                                       className="max-h-56 w-auto rounded-lg object-contain"
                                       draggable={false}

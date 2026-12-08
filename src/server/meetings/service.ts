@@ -136,7 +136,7 @@ export async function createMeeting(
          LEFT JOIN team_memberships tm ON tm.member_id = m.id AND tm.effective_to IS NULL
          WHERE m.access_enabled = true AND m.archived_at IS NULL AND m.activity_status <> 'INACTIVE'
            AND (
-             (tm.team_id = $1 AND m.role IN ('TEAM_LEAD', 'TEAM_DEPUTY', 'MEMBER', 'COLLABORATOR'))
+             (tm.team_id = $1 AND m.role IN ('DEPUTY_INSPECTOR', 'DEPUTY', 'TEAM_LEAD', 'TEAM_DEPUTY', 'MEMBER', 'COLLABORATOR'))
              OR m.role = 'DEPUTY_SECRETARY'
              OR m.id = $2
            )`,

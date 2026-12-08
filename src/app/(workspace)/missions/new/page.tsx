@@ -247,13 +247,19 @@ export default function NewMissionPage() {
           return m ? Math.max(max, Number(m[1])) : max;
         }, prev.length) + 1;
       const lastKey = prev[prev.length - 1]?.tempKey;
+      const usedTeamIds = new Set(prev.map((item) => item.ownerTeamId));
+      const nextTeamId =
+        availableTeams.find((tm) => !usedTeamIds.has(tm.id))?.id ??
+        availableTeams[0]?.id ??
+        teams[0]?.id ??
+        "";
       return [
         ...prev,
         {
           tempKey: `t${nextNum}`,
           title: "",
           deliverable: "",
-          ownerTeamId: availableTeams[0]?.id ?? teams[0]?.id ?? "",
+          ownerTeamId: nextTeamId,
           assignMode: "DIRECT",
           filterByTeam: false,
           reviewerId: "",
@@ -396,11 +402,67 @@ export default function NewMissionPage() {
   const handleSubmit = async (saveAsDraft: boolean) => {
     setError(null);
 
+    const cleanMissionTitle = title.trim();
+    if (cleanMissionTitle.length < 3) {
+      setError("Vui lòng nhập tên nhiệm vụ (tối thiểu 3 ký tự).");
+      return;
+    }
+    if (description.trim().length < 3) {
+      setError("Vui lòng nhập mô tả yêu cầu nhiệm vụ (tối thiểu 3 ký tự).");
+      return;
+    }
+    if (tasks.length === 0) {
+      setError("Vui lòng thêm ít nhất 01 đầu việc (task) cho nhiệm vụ.");
+      return;
+    }
+
     const invalidCustom = customChannels.some((c) => !c.name.trim());
     if (invalidCustom) {
       setError("Vui lòng nhập tên trang/kênh cho tất cả các dòng 'Trang khác' hoặc xóa dòng trống.");
       return;
     }
+
+    // Tuyệt đối không loại bỏ âm thầm các task bỏ trống tên — tự đặt tên chuẩn theo tên nhiệm vụ + tổ phụ trách
+    const teamCounts = new Map<string, number>();
+    const resolvedTasks = tasks.map((t) => {
+      const ownerTeamId = t.ownerTeamId || availableTeams[0]?.id || teams[0]?.id || "";
+      teamCounts.set(ownerTeamId, (teamCounts.get(ownerTeamId) ?? 0) + 1);
+      return { ...t, ownerTeamId };
+    });
+    for (let i = 0; i < resolvedTasks.length; i++) {
+      if (!resolvedTasks[i].ownerTeamId) {
+        setError(`Vui lòng chọn Tổ phụ trách chính cho Task #${i + 1}.`);
+        return;
+      }
+    }
+
+    const builtTasks = resolvedTasks.map((t, idx) => {
+      const finalAssignees = t.assignMode === "TEAM_LEAD" ? [] : t.assigneeIds;
+      const teamName = teams.find((tm) => tm.id === t.ownerTeamId)?.name ?? `Tổ #${idx + 1}`;
+      let taskTitle = t.title.trim();
+      if (!taskTitle) {
+        if (resolvedTasks.length === 1) {
+          taskTitle = cleanMissionTitle;
+        } else if ((teamCounts.get(t.ownerTeamId) ?? 0) > 1) {
+          taskTitle = `${cleanMissionTitle} — ${teamName} (#${idx + 1})`;
+        } else {
+          taskTitle = `${cleanMissionTitle} — ${teamName}`;
+        }
+      }
+      return {
+        tempKey: t.tempKey,
+        title: taskTitle.slice(0, 200),
+        deliverable: t.deliverable.trim(),
+        ownerTeamId: t.ownerTeamId,
+        reviewerId: t.reviewerId || null,
+        supervisorIds: t.supervisorIds,
+        assigneeIds: finalAssignees,
+        submissionMode: finalAssignees.length > 1 ? t.submissionMode : "INDIVIDUAL",
+        weight: t.weight,
+        deadline: vnLocalInputToIso(t.deadlineLocal || deadlineLocal),
+        predecessorTempKeys: t.predecessorTempKeys,
+      };
+    });
 
     setSubmitting(true);
     try {
@@ -423,10 +485,11 @@ export default function NewMissionPage() {
 
       const payload = {
         groupId,
-        title,
+        title: cleanMissionTitle,
         description,
         expectedOutcome,
         ownerId: effectiveOwnerId,
+        teamIds: [...new Set(builtTasks.map((t) => t.ownerTeamId))],
         importance,
         confidentiality,
         directiveAuthorities,
@@ -437,24 +500,7 @@ export default function NewMissionPage() {
         completionMode,
         completionModeReason: completionMode === "PUBLICATIONS_ONLY" ? completionModeReason : undefined,
         publicationChannels,
-        tasks: tasks
-          .filter((t) => t.title.trim() || tasks.length === 1)
-          .map((t) => {
-            const finalAssignees = t.assignMode === "TEAM_LEAD" ? [] : t.assigneeIds;
-            return {
-              tempKey: t.tempKey,
-              title: t.title.trim() || title.trim(),
-              deliverable: t.deliverable.trim(),
-              ownerTeamId: t.ownerTeamId || availableTeams[0]?.id || teams[0]?.id,
-              reviewerId: t.reviewerId || null,
-              supervisorIds: t.supervisorIds,
-              assigneeIds: finalAssignees,
-              submissionMode: finalAssignees.length > 1 ? t.submissionMode : "INDIVIDUAL",
-              weight: t.weight,
-              deadline: vnLocalInputToIso(t.deadlineLocal || deadlineLocal),
-              predecessorTempKeys: t.predecessorTempKeys,
-            };
-          }),
+        tasks: builtTasks,
         saveAsDraft,
       };
 
@@ -880,12 +926,16 @@ export default function NewMissionPage() {
 
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="min-w-0 sm:col-span-2">
-                    <label className="mb-1 block text-xs font-medium text-slate-700">Tên task *</label>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">Tên task (để trống sẽ tự đặt theo tên nhiệm vụ)</label>
                     <input
                       type="text"
                       value={t.title}
                       onChange={(e) => updateTask(idx, { title: e.target.value })}
-                      placeholder={idx === 0 ? "Để trống sẽ lấy theo tên nhiệm vụ" : "Ví dụ: Thiết kế bộ ảnh Canva"}
+                      placeholder={
+                        tasks.length === 1
+                          ? "Để trống sẽ lấy theo tên nhiệm vụ"
+                          : `Để trống sẽ tự đặt: "${title.trim() || "Tên nhiệm vụ"} — ${teamName}"`
+                      }
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
                     />
                   </div>
@@ -945,7 +995,12 @@ export default function NewMissionPage() {
                     >
                       <option value="">Tự chọn Lãnh đạo tổ phụ trách</option>
                       {members
-                        .filter((m) => !["MEMBER", "COLLABORATOR", "OBSERVER"].includes(m.role))
+                        .filter(
+                          (m) =>
+                            !["MEMBER", "COLLABORATOR", "OBSERVER", "CHIEF_SECRETARY", "DEPUTY_SECRETARY"].includes(
+                              m.role,
+                            ),
+                        )
                         .map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.displayName}
@@ -1073,7 +1128,12 @@ export default function NewMissionPage() {
                         </label>
                         <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/40 p-1.5 sm:p-2">
                           {members
-                            .filter((m) => m.role !== "MEMBER" && m.role !== "COLLABORATOR")
+                            .filter(
+                              (m) =>
+                                !["MEMBER", "COLLABORATOR", "OBSERVER", "CHIEF_SECRETARY", "DEPUTY_SECRETARY"].includes(
+                                  m.role,
+                                ),
+                            )
                             .map((m) => (
                               <label
                                 key={m.id}

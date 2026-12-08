@@ -49,7 +49,10 @@ import {
   addTaskToMission,
   assignTaskMembers,
   assignmentAction,
+  cancelTask,
   createMission,
+  deleteMission,
+  deleteTask,
   getMissionDetail,
   getMyWork,
   missionLifecycleAction,
@@ -1286,6 +1289,20 @@ describe("Integration End-to-End theo kịch bản mục 18.3", () => {
     const archivedMission = await archiveCompletedMission(head, completedMissionRow[0].id, { block: "CONFIDENTIAL" });
     expect(archivedMission.block).toBe("CONFIDENTIAL");
 
+    // Kiểm tra Chánh Thư ký (07) tải được tệp SUBMISSION đã lưu vào Khối Mật; Phó Chánh Thư ký (08) vẫn bị chặn 403
+    const archivedSubFile = await query<{ id: string }>(
+      `INSERT INTO files (private_storage_key, original_name, safe_mime, size_bytes, sha256, uploader_id, purpose, state)
+       VALUES ('test/archived-sub.pdf', 'san-pham-mat.pdf', 'application/pdf', 512, 'sha-archsub1', $1, 'SUBMISSION', 'ACTIVE')
+       RETURNING id`,
+      [head.memberId],
+    );
+    await query(
+      `UPDATE archive_documents SET file_ids = $1::jsonb WHERE id = $2`,
+      [JSON.stringify([archivedSubFile[0].id]), archivedMission.id],
+    );
+    await expect(assertCanAccessFile(chiefSec, archivedSubFile[0].id)).resolves.toMatchObject({ id: archivedSubFile[0].id });
+    await expect(assertCanAccessFile(deputySec, archivedSubFile[0].id)).rejects.toMatchObject({ status: 403 });
+
     // 6. Nhóm chat công việc nội bộ: 03.01 tạo nhóm có cả Bậc 06 (OBSERVER), nhắn tin + đính kèm tệp + 5 biểu cảm + cách ly ngoài nhóm
     await expect(createChatGroup(memNd, { name: "Không đủ quyền", memberIds: [] })).rejects.toMatchObject({ status: 403 });
     await expect(createChatGroup(observer, { name: "06 không được tạo", memberIds: [] })).rejects.toMatchObject({ status: 403 });
@@ -1327,5 +1344,84 @@ describe("Integration End-to-End theo kịch bản mục 18.3", () => {
     await expect(assertCanAccessFile(memMedia, chatFile[0].id)).rejects.toMatchObject({ status: 403 });
     await expect(listChatMessages(memMedia, chatGroup.id)).rejects.toMatchObject({ status: 403 });
     await expect(sendChatMessage(memMedia, chatGroup.id, { body: "Xen ngang" })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("Kịch bản 16: Chống lỗi 02.01 giao 3 tổ bị rơi về Tổ Thẩm tra, và hỗ trợ Hủy/Xóa task lỗi + Xóa vĩnh viễn nhiệm vụ đã hủy", async () => {
+    const inspRow = await query<{ id: string }>(`SELECT id FROM members WHERE role = 'DEPUTY_INSPECTOR' LIMIT 1`);
+    const inspector = (await loadActorByMemberId(inspRow[0].id))!;
+    const thamTraRow = await query<{ id: string }>(`SELECT id FROM teams WHERE code = 'THAM_TRA'`);
+    const teamThamTraId = thamTraRow[0].id;
+    const vgRow = await query<{ id: string }>(`SELECT id FROM teams WHERE code = 'VIETGENIUS'`);
+    const teamVgId = vgRow[0]?.id ?? teamMediaId;
+    const due = new Date(Date.now() + 24 * 3600_000).toISOString();
+
+    // 1. Gọi createMission với tasks rỗng (không truyền teamIds) PHẢI báo lỗi 400 TASKS_REQUIRED thay vì tự rơi về Tổ Thẩm tra của 02.01
+    await expect(
+      createMission(inspector, {
+        groupId: groupAId,
+        title: "Nhiệm vụ thiếu danh sách task",
+        description: "Kiểm tra không tự fallback về Tổ Thẩm tra – Giám sát",
+        ownerId: inspector.memberId,
+        deadline: due,
+        tasks: [],
+      }),
+    ).rejects.toMatchObject({ status: 400, code: "TASKS_REQUIRED" });
+
+    // 2. 02.01 giao 3 task cho các tổ khác (không chọn Tổ Thẩm tra) -> mission chỉ chứa đúng các tổ được giao
+    const multiMission = await createMission(inspector, {
+      groupId: groupAId,
+      title: "Chiến dịch phối hợp liên tổ",
+      description: "02.01 giao việc cho 3 tổ chuyên môn khác, không giao Tổ Thẩm tra",
+      ownerId: inspector.memberId,
+      deadline: due,
+      tasks: [
+        { tempKey: "m1", title: "Chiến dịch phối hợp liên tổ — Tổ Xây dựng Nội dung", ownerTeamId: teamNdId, deadline: due, assigneeIds: [memNd.memberId] },
+        { tempKey: "m2", title: "Chiến dịch phối hợp liên tổ — Tổ Media", ownerTeamId: teamMediaId, deadline: due, assigneeIds: [memMedia.memberId] },
+        { tempKey: "m3", title: "Chiến dịch phối hợp liên tổ — Tổ VietGENIUS", ownerTeamId: teamVgId, deadline: due, assigneeIds: [] },
+      ],
+    });
+
+    const multiDetail = await getMissionDetail(inspector, multiMission.id);
+    expect(multiDetail.tasks).toHaveLength(3);
+    expect(multiDetail.teams.some((t) => t.id === teamThamTraId)).toBe(false);
+    expect(multiDetail.tasks.some((t) => t.ownerTeamId === teamThamTraId)).toBe(false);
+
+    // 3. Chặn xóa task đang mở; sau khi hủy task -> xóa sạch task & đồng bộ mission_teams
+    const task3 = multiDetail.tasks[2];
+    await expect(deleteTask(head, task3.id)).rejects.toMatchObject({
+      status: 409,
+      code: "TASK_MUST_BE_CANCELLED_OR_DRAFT",
+    });
+
+    await cancelTask(head, task3.id, "Giao nhầm đầu việc cần loại bỏ");
+    await deleteTask(head, task3.id, "Xóa task đã hủy cho gọn danh sách");
+
+    const afterTaskDel = await getMissionDetail(head, multiMission.id);
+    expect(afterTaskDel.tasks).toHaveLength(2);
+    expect(afterTaskDel.tasks.some((t) => t.id === task3.id)).toBe(false);
+
+    // 4. Chặn xóa nhiệm vụ đang mở; sau khi hủy nhiệm vụ -> HEAD xóa vĩnh viễn thành công & còn audit_logs
+    await expect(deleteMission(head, multiMission.id)).rejects.toMatchObject({
+      status: 409,
+      code: "MISSION_MUST_BE_CANCELLED_OR_DRAFT",
+    });
+
+    await missionLifecycleAction(head, multiMission.id, "cancel", { reason: "Nhiệm vụ thử nghiệm có lỗi cần xóa" });
+    const cancelledDetail = await getMissionDetail(head, multiMission.id);
+    expect(cancelledDetail.permissions.canDelete).toBe(true);
+
+    const delRes = await deleteMission(head, multiMission.id, "Xóa nhiệm vụ lỗi sau khi đã hủy");
+    expect(delRes.deleted).toBe(true);
+
+    await expect(getMissionDetail(head, multiMission.id)).rejects.toMatchObject({
+      status: 404,
+      code: "MISSION_NOT_FOUND",
+    });
+
+    const auditRows = await query<{ action: string }>(
+      `SELECT action FROM audit_logs WHERE target_type = 'MISSION' AND target_id = $1 AND action = 'MISSION_DELETED'`,
+      [multiMission.id],
+    );
+    expect(auditRows).toHaveLength(1);
   });
 });

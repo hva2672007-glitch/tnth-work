@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   Archive,
@@ -20,6 +20,7 @@ import {
   Plus,
   RotateCcw,
   Send,
+  Trash2,
   Upload,
   UserPlus,
   Users,
@@ -76,7 +77,7 @@ interface MissionDetail {
     canComplete: boolean;
     reasons: string[];
   };
-  permissions: { canManage: boolean; canComplete: boolean };
+  permissions: { canManage: boolean; canDelete?: boolean; canComplete: boolean };
   tasks: Array<{
     id: string;
     code: string;
@@ -94,6 +95,8 @@ interface MissionDetail {
     isOverdue: boolean;
     status: string;
     canManageTask: boolean;
+    canCancelTask?: boolean;
+    canDeleteTask?: boolean;
     isBlocked: boolean;
     dependencies: { taskId: string; code: string; title: string; status: string }[];
     supervisors: { memberId: string; displayName: string }[];
@@ -220,6 +223,7 @@ type ModalMode =
 
 export default function MissionDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const { actor, capabilities } = useAuth();
 
   const [mission, setMission] = useState<MissionDetail | null>(null);
@@ -893,6 +897,32 @@ export default function MissionDetailPage() {
                 <RotateCcw className="h-3.5 w-3.5" /> Mở lại
               </button>
             )}
+
+            {mission.permissions.canDelete && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = window.confirm(
+                    `Xóa vĩnh viễn nhiệm vụ ${mission.code} ("${mission.title}")? Thao tác này không thể hoàn tác (nhật ký kiểm toán vẫn được lưu lại).`,
+                  );
+                  if (!ok) return;
+                  const reason = window.prompt("Lý do xóa nhiệm vụ (tùy chọn):", "") ?? "";
+                  setError(null);
+                  try {
+                    await apiFetch(`/api/v1/missions/${mission.id}`, {
+                      method: "DELETE",
+                      body: JSON.stringify({ reason }),
+                    });
+                    router.push("/missions");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Không thể xóa nhiệm vụ.");
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Xóa vĩnh viễn
+              </button>
+            )}
           </div>
         </div>
 
@@ -1248,6 +1278,46 @@ export default function MissionDetailPage() {
                     >
                       <UserPlus className="h-3.5 w-3.5" />
                       {activeAssignments.length === 0 ? "Phân công thành viên" : "Thêm người thực hiện"}
+                    </button>
+                  )}
+                  {task.canCancelTask && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const reason = window.prompt(`Nhập lý do hủy task ${task.code} (bắt buộc):`);
+                        if (!reason || reason.trim().length < 2) return;
+                        void runAction(
+                          () =>
+                            apiFetch(`/api/v1/tasks/${task.id}/cancel`, {
+                              method: "POST",
+                              body: JSON.stringify({ reason: reason.trim() }),
+                            }),
+                          `Đã hủy task ${task.code}.`,
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                    >
+                      <XCircle className="h-3.5 w-3.5" /> Hủy task
+                    </button>
+                  )}
+                  {task.canDeleteTask && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!window.confirm(`Xóa vĩnh viễn task ${task.code} ("${task.title}")?`)) return;
+                        const reason = window.prompt("Lý do xóa task (tùy chọn):", "") ?? "";
+                        void runAction(
+                          () =>
+                            apiFetch(`/api/v1/tasks/${task.id}`, {
+                              method: "DELETE",
+                              body: JSON.stringify({ reason }),
+                            }),
+                          `Đã xóa vĩnh viễn task ${task.code}.`,
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Xóa task
                     </button>
                   )}
                   {myAss?.status === "PENDING" && (

@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { query } from "@/server/db";
 import type { AuthActor } from "@/server/auth/session";
-import { buildMissionScopeClause, isWorkerRole } from "@/server/authorization/policy";
+import { buildMissionScopeClause, isSecretaryRole, isWorkerRole } from "@/server/authorization/policy";
 import { getKpiReport } from "@/server/reports/kpi";
 import { detectBottlenecks } from "@/server/reports/bottlenecks";
 import { writeAudit } from "@/server/audit/service";
@@ -60,7 +60,7 @@ export async function generateReportWorkbook(
   const scope = buildMissionScopeClause(actor, 1);
   const params: unknown[] = [...scope.params];
   const where: string[] = [scope.clause];
-  if (isWorkerRole(actor.role)) where.push(`m.status <> 'DRAFT'`);
+  if (isWorkerRole(actor.role) || isSecretaryRole(actor.role)) where.push(`m.status <> 'DRAFT'`);
   if (!options?.allTime) {
     params.push(kpi.period.startAt, kpi.period.endAt);
     where.push(`m.deadline_current >= $${params.length - 1} AND m.deadline_current < $${params.length}`);

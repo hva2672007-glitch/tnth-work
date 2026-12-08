@@ -7,6 +7,7 @@ import {
   isBoardLeadership,
   isManagerRole,
   isObserverRole,
+  isSecretaryRole,
   isTeamLeadership,
   isWorkerRole,
   requirePermission,
@@ -393,21 +394,29 @@ export async function createMission(actor: AuthActor, input: CreateMissionInput,
     throw new AppError(400, "DEADLINE_IN_PAST", "Thời hạn khi giao lần đầu phải nằm sau thời điểm hiện tại.");
   }
 
-  const tasksInput: CreateTaskInput[] =
-    input.tasks.length > 0
-      ? input.tasks
-      : [
-          {
-            tempKey: "t1",
-            title: input.title,
-            description: input.description,
-            deliverable: input.expectedOutcome ?? "",
-            ownerTeamId: input.teamIds?.[0] ?? actor.teamIds[0],
-            ownerId: input.ownerId,
-            deadline: input.deadline,
-            weight: 1,
-          },
-        ];
+  let tasksInput: CreateTaskInput[];
+  if (input.tasks.length > 0) {
+    tasksInput = input.tasks;
+  } else if (input.teamIds && input.teamIds.length > 0) {
+    tasksInput = [
+      {
+        tempKey: "t1",
+        title: input.title,
+        description: input.description,
+        deliverable: input.expectedOutcome ?? "",
+        ownerTeamId: input.teamIds[0],
+        ownerId: input.ownerId,
+        deadline: input.deadline,
+        weight: 1,
+      },
+    ];
+  } else {
+    throw new AppError(
+      400,
+      "TASKS_REQUIRED",
+      "Vui lòng thêm tối thiểu 01 đầu việc (task) và chọn Tổ phụ trách chính.",
+    );
+  }
 
   // Kiểm tra đồ thị phụ thuộc trước khi ghi DB
   const depEdges: Array<[string, string]> = [];
@@ -888,7 +897,7 @@ export async function listMissions(
   params.push(...scope.params);
 
   // Thành viên Bậc 04 & CTV Bậc 05 không thấy bản nháp chưa giao
-  if (isWorkerRole(actor.role)) {
+  if (isWorkerRole(actor.role) || isSecretaryRole(actor.role)) {
     where.push(`m.status <> 'DRAFT'`);
   }
   if (filters?.groupId) {
@@ -1071,7 +1080,7 @@ export async function getMissionDetail(actor: AuthActor, missionId: string) {
   };
 
   requirePermission(actor, "mission.view", policyRes, "Bạn không có quyền xem nhiệm vụ này.");
-  if (mission.status === "DRAFT" && isWorkerRole(actor.role)) {
+  if (mission.status === "DRAFT" && (isWorkerRole(actor.role) || isSecretaryRole(actor.role))) {
     throw new AppError(403, "FORBIDDEN", "Nhiệm vụ đang ở trạng thái nháp.");
   }
   const observer = isObserverRole(actor.role);
@@ -1397,6 +1406,10 @@ export async function getMissionDetail(actor: AuthActor, missionId: string) {
     completion: completionEval,
     permissions: {
       canManage: !observer && can(actor, "mission.manage", policyRes),
+      canDelete:
+        !observer &&
+        (mission.status === "DRAFT" || mission.status === "CANCELLED") &&
+        (isBoardLeadership(actor.role) || mission.creator_id === actor.memberId),
       canComplete:
         !observer &&
         can(actor, "mission.complete", policyRes) &&
@@ -1411,7 +1424,22 @@ export async function getMissionDetail(actor: AuthActor, missionId: string) {
         .filter((s) => s.task_id === t.id)
         .filter((s) => (!observer ? true : s.state === "APPROVED"));
       const tDeps = observer ? [] : deps.filter((d) => d.task_id === t.id);
-      const blockedBy = tDeps.filter((d) => d.pred_status !== "COMPLETED");
+      const blockedBy = tDeps.filter((d) => d.pred_status !== "COMPLETED" && d.pred_status !== "CANCELLED");
+      const canManageTask =
+        !observer &&
+        (isBoardLeadership(actor.role) ||
+          (isTeamLeadership(actor.role) &&
+            (actor.leadTeamIds.includes(t.owner_team_id) || t.owner_id === actor.memberId || mission.creator_id === actor.memberId)));
+      const canCancelTask =
+        canManageTask &&
+        !["COMPLETED", "CANCELLED"].includes(t.status) &&
+        !["COMPLETED", "CANCELLED"].includes(mission.status);
+      const canDeleteTask =
+        !observer &&
+        (t.status === "DRAFT" || t.status === "CANCELLED") &&
+        mission.status !== "COMPLETED" &&
+        (isBoardLeadership(actor.role) || can(actor, "mission.manage", policyRes)) &&
+        (tasks.length > 1 || mission.status === "DRAFT" || mission.status === "CANCELLED");
       return {
         id: t.id,
         code: t.code,
@@ -1441,11 +1469,9 @@ export async function getMissionDetail(actor: AuthActor, missionId: string) {
         metricUnit: t.metric_unit ?? "",
         metricTarget: t.metric_target !== null && t.metric_target !== undefined ? Number(t.metric_target) : null,
         metricPointsPerUnit: Number(t.metric_points_per_unit ?? 1),
-        canManageTask:
-          !observer &&
-          (isBoardLeadership(actor.role) ||
-            (isTeamLeadership(actor.role) &&
-              (actor.leadTeamIds.includes(t.owner_team_id) || t.owner_id === actor.memberId || mission.creator_id === actor.memberId))),
+        canManageTask,
+        canCancelTask,
+        canDeleteTask,
         supervisors: observer
           ? []
           : supervisors
@@ -3488,5 +3514,353 @@ export async function updateTaskDependencies(
     );
 
     return { taskId, predecessorTaskIds: cleanPreds };
+  });
+}
+
+/** Xóa sạch toàn bộ bản ghi con của danh sách task theo đúng thứ tự khóa ngoại (ON DELETE RESTRICT) */
+async function purgeTasksInTx(tx: DbClient, taskIds: string[]) {
+  if (taskIds.length === 0) return;
+  await tx.query(`DELETE FROM deadline_extension_requests WHERE task_id = ANY($1::uuid[])`, [taskIds]);
+  await tx.query(`DELETE FROM deadline_history WHERE task_id = ANY($1::uuid[])`, [taskIds]);
+  await tx.query(`DELETE FROM activity_logs WHERE task_id = ANY($1::uuid[])`, [taskIds]);
+  await tx.query(
+    `DELETE FROM reviews
+     WHERE submission_version_id IN (
+       SELECT sv.id FROM submission_versions sv
+       JOIN submissions s ON s.id = sv.submission_id
+       WHERE s.task_id = ANY($1::uuid[])
+     )`,
+    [taskIds],
+  );
+  await tx.query(
+    `DELETE FROM submission_contributors
+     WHERE submission_version_id IN (
+       SELECT sv.id FROM submission_versions sv
+       JOIN submissions s ON s.id = sv.submission_id
+       WHERE s.task_id = ANY($1::uuid[])
+     )`,
+    [taskIds],
+  );
+  await tx.query(
+    `DELETE FROM submission_versions
+     WHERE submission_id IN (SELECT id FROM submissions WHERE task_id = ANY($1::uuid[]))`,
+    [taskIds],
+  );
+  await tx.query(`DELETE FROM submissions WHERE task_id = ANY($1::uuid[])`, [taskIds]);
+  await tx.query(
+    `UPDATE task_assignments SET superseded_by = NULL, transfer_from = NULL WHERE task_id = ANY($1::uuid[])`,
+    [taskIds],
+  );
+  await tx.query(`DELETE FROM task_assignments WHERE task_id = ANY($1::uuid[])`, [taskIds]);
+  await tx.query(`DELETE FROM comments WHERE task_id = ANY($1::uuid[])`, [taskIds]);
+  await tx.query(`DELETE FROM tasks WHERE id = ANY($1::uuid[])`, [taskIds]);
+}
+
+/** Hủy riêng 1 task trong nhiệm vụ (hủy các phân công đang mở và mở khóa các task chạy liên tiếp phía sau nếu có) */
+export async function cancelTask(
+  actor: AuthActor,
+  taskId: string,
+  reason: string,
+  requestId?: string,
+) {
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 2) {
+    throw new AppError(400, "REASON_REQUIRED", "Vui lòng nhập lý do hủy task.");
+  }
+
+  return withTransaction(async (tx) => {
+    const tRes = await tx.query<{
+      id: string;
+      code: string;
+      title: string;
+      status: TaskStatus;
+      owner_team_id: string;
+      owner_id: string;
+      mission_id: string;
+      mission_code: string;
+      mission_status: MissionStatus;
+      mission_creator_id: string;
+      mission_owner_id: string;
+    }>(
+      `SELECT t.id, t.code, t.title, t.status, t.owner_team_id, t.owner_id,
+              m.id AS mission_id, m.code AS mission_code, m.status AS mission_status,
+              m.creator_id AS mission_creator_id, m.owner_id AS mission_owner_id
+       FROM tasks t
+       JOIN missions m ON m.id = t.mission_id
+       WHERE t.id = $1`,
+      [taskId],
+    );
+    const task = tRes.rows[0];
+    if (!task) throw new AppError(404, "TASK_NOT_FOUND", "Không tìm thấy task.");
+
+    const canManage =
+      isBoardLeadership(actor.role) ||
+      (isTeamLeadership(actor.role) &&
+        (actor.leadTeamIds.includes(task.owner_team_id) ||
+          task.owner_id === actor.memberId ||
+          task.mission_creator_id === actor.memberId ||
+          task.mission_owner_id === actor.memberId));
+    if (!canManage) {
+      throw new AppError(403, "FORBIDDEN", "Bạn không có quyền hủy task này.");
+    }
+    if (task.mission_status === "COMPLETED" || task.mission_status === "CANCELLED") {
+      throw new AppError(409, "MISSION_CLOSED", "Nhiệm vụ đã hoàn thành hoặc đã hủy, không thể hủy task.");
+    }
+    if (task.status === "COMPLETED" || task.status === "CANCELLED") {
+      throw new AppError(409, "TASK_CLOSED", "Task này đã hoàn thành hoặc đã hủy trước đó.");
+    }
+
+    const affected = await tx.query<{ member_id: string }>(
+      `SELECT DISTINCT member_id FROM task_assignments
+       WHERE task_id = $1 AND status IN ('PENDING', 'ACCEPTED', 'REVISION_REQUIRED', 'SUBMITTED')`,
+      [taskId],
+    );
+
+    await tx.query(
+      `UPDATE task_assignments
+       SET status = 'CANCELLED', exclusion_reason = $1, version = version + 1, updated_at = now()
+       WHERE task_id = $2 AND status IN ('PENDING', 'ACCEPTED', 'REVISION_REQUIRED', 'SUBMITTED')`,
+      [`Task đã hủy: ${cleanReason}`, taskId],
+    );
+    await tx.query(
+      `UPDATE deadline_extension_requests
+       SET status = 'CANCELLED', resolver_note = $1, resolved_at = now(), updated_at = now()
+       WHERE task_id = $2 AND status = 'PENDING'`,
+      [`Task đã bị hủy (${cleanReason})`, taskId],
+    );
+    await tx.query(`UPDATE tasks SET status = 'CANCELLED', updated_at = now() WHERE id = $1`, [taskId]);
+
+    await recomputeMissionStatus(task.mission_id, tx);
+
+    if (affected.rows.length > 0) {
+      await createNotifications(
+        affected.rows.map((r) => r.member_id).filter((id) => id !== actor.memberId),
+        {
+          eventType: "MISSION_CANCELLED",
+          targetType: "MISSION",
+          targetId: task.mission_id,
+          title: `Task ${task.code} đã bị hủy`,
+          message: `${actor.displayName} đã hủy task "${task.title}" (${task.mission_code}). Lý do: ${cleanReason}`,
+          link: `/missions/${task.mission_id}`,
+        },
+        tx,
+      );
+    }
+
+    await writeActivity(
+      {
+        missionId: task.mission_id,
+        taskId,
+        actorId: actor.memberId,
+        action: "TASK_CANCELLED",
+        summary: `${actor.displayName} đã hủy task ${task.code} ("${task.title}"). Lý do: ${cleanReason}`,
+      },
+      tx,
+    );
+    await writeAudit(
+      {
+        actorId: actor.memberId,
+        action: "TASK_CANCELLED",
+        targetType: "TASK",
+        targetId: taskId,
+        safeDiff: { code: task.code, missionCode: task.mission_code, reason: cleanReason },
+        requestId,
+      },
+      tx,
+    );
+
+    return { taskId, status: "CANCELLED" as const };
+  });
+}
+
+/** Xóa vĩnh viễn 1 task đã Hủy hoặc đang Nháp khỏi nhiệm vụ (ghi vết bất biến vào audit_logs) */
+export async function deleteTask(
+  actor: AuthActor,
+  taskId: string,
+  reason?: string,
+  requestId?: string,
+) {
+  return withTransaction(async (tx) => {
+    const tRes = await tx.query<{
+      id: string;
+      code: string;
+      title: string;
+      status: TaskStatus;
+      owner_team_id: string;
+      mission_id: string;
+      mission_code: string;
+      mission_status: MissionStatus;
+      mission_creator_id: string;
+      mission_owner_id: string;
+    }>(
+      `SELECT t.id, t.code, t.title, t.status, t.owner_team_id,
+              m.id AS mission_id, m.code AS mission_code, m.status AS mission_status,
+              m.creator_id AS mission_creator_id, m.owner_id AS mission_owner_id
+       FROM tasks t
+       JOIN missions m ON m.id = t.mission_id
+       WHERE t.id = $1`,
+      [taskId],
+    );
+    const task = tRes.rows[0];
+    if (!task) throw new AppError(404, "TASK_NOT_FOUND", "Không tìm thấy task.");
+
+    const teamsRes = await tx.query<{ team_id: string }>(
+      `SELECT team_id FROM mission_teams WHERE mission_id = $1`,
+      [task.mission_id],
+    );
+    const canDelete =
+      isBoardLeadership(actor.role) ||
+      can(actor, "mission.manage", {
+        missionCreatorId: task.mission_creator_id,
+        missionOwnerId: task.mission_owner_id,
+        missionTeamIds: teamsRes.rows.map((r) => r.team_id),
+      });
+    if (!canDelete) {
+      throw new AppError(403, "FORBIDDEN", "Bạn không có quyền xóa task này.");
+    }
+    if (task.mission_status === "COMPLETED") {
+      throw new AppError(409, "MISSION_COMPLETED", "Không thể xóa task của nhiệm vụ đã hoàn thành.");
+    }
+    if (task.status !== "DRAFT" && task.status !== "CANCELLED") {
+      throw new AppError(
+        409,
+        "TASK_MUST_BE_CANCELLED_OR_DRAFT",
+        "Chỉ được xóa vĩnh viễn task đang ở trạng thái Nháp hoặc Đã hủy. Vui lòng hủy task trước khi xóa.",
+      );
+    }
+
+    const totalTasksRes = await tx.query<{ c: string | number }>(
+      `SELECT count(*) AS c FROM tasks WHERE mission_id = $1`,
+      [task.mission_id],
+    );
+    const totalTasks = Number(totalTasksRes.rows[0]?.c ?? 0);
+    if (totalTasks <= 1 && task.mission_status !== "DRAFT" && task.mission_status !== "CANCELLED") {
+      throw new AppError(
+        409,
+        "CANNOT_DELETE_LAST_TASK",
+        "Đây là task duy nhất của nhiệm vụ đang mở. Vui lòng hủy rồi xóa toàn bộ nhiệm vụ nếu không cần giữ lại.",
+      );
+    }
+
+    await purgeTasksInTx(tx, [taskId]);
+
+    // Đồng bộ lại bảng mission_teams nếu tổ của task vừa xóa không còn task nào khác trong mission
+    const stillUsesTeam = await tx.query<{ id: string }>(
+      `SELECT id FROM tasks WHERE mission_id = $1 AND owner_team_id = $2 LIMIT 1`,
+      [task.mission_id, task.owner_team_id],
+    );
+    if (stillUsesTeam.rows.length === 0) {
+      await tx.query(`DELETE FROM mission_teams WHERE mission_id = $1 AND team_id = $2`, [
+        task.mission_id,
+        task.owner_team_id,
+      ]);
+    }
+
+    if (task.mission_status !== "DRAFT" && task.mission_status !== "CANCELLED") {
+      await recomputeMissionStatus(task.mission_id, tx);
+    }
+
+    const cleanReason = (reason ?? "").trim();
+    await writeActivity(
+      {
+        missionId: task.mission_id,
+        actorId: actor.memberId,
+        action: "TASK_DELETED",
+        summary: `${actor.displayName} đã xóa vĩnh viễn task ${task.code} ("${task.title}")${cleanReason ? `. Lý do: ${cleanReason}` : ""}.`,
+      },
+      tx,
+    );
+    await writeAudit(
+      {
+        actorId: actor.memberId,
+        action: "TASK_DELETED",
+        targetType: "TASK",
+        targetId: taskId,
+        safeDiff: {
+          code: task.code,
+          title: task.title,
+          previousStatus: task.status,
+          missionCode: task.mission_code,
+          reason: cleanReason || null,
+        },
+        requestId,
+      },
+      tx,
+    );
+
+    return { taskId, missionId: task.mission_id, deleted: true as const };
+  });
+}
+
+/** Xóa vĩnh viễn 1 nhiệm vụ đang Nháp hoặc Đã hủy (ghi nhật ký kiểm toán bất biến vào audit_logs) */
+export async function deleteMission(
+  actor: AuthActor,
+  missionId: string,
+  reason?: string,
+  requestId?: string,
+) {
+  return withTransaction(async (tx) => {
+    const mRes = await tx.query<{
+      id: string;
+      code: string;
+      title: string;
+      status: MissionStatus;
+      creator_id: string;
+    }>(`SELECT id, code, title, status, creator_id FROM missions WHERE id = $1`, [missionId]);
+    const mission = mRes.rows[0];
+    if (!mission) throw new AppError(404, "MISSION_NOT_FOUND", "Không tìm thấy nhiệm vụ.");
+
+    if (!isBoardLeadership(actor.role) && mission.creator_id !== actor.memberId) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Chỉ Ban lãnh đạo (Bậc 01.01–02.02) hoặc người tạo nhiệm vụ mới được xóa vĩnh viễn nhiệm vụ đã hủy/nháp.",
+      );
+    }
+    if (mission.status !== "DRAFT" && mission.status !== "CANCELLED") {
+      throw new AppError(
+        409,
+        "MISSION_MUST_BE_CANCELLED_OR_DRAFT",
+        "Chỉ được xóa vĩnh viễn nhiệm vụ đang ở trạng thái Nháp hoặc Đã hủy. Vui lòng bấm Hủy nhiệm vụ trước khi xóa.",
+      );
+    }
+
+    const tRows = await tx.query<{ id: string }>(`SELECT id FROM tasks WHERE mission_id = $1`, [missionId]);
+    const taskIds = tRows.rows.map((r) => r.id);
+    await purgeTasksInTx(tx, taskIds);
+
+    await tx.query(`DELETE FROM deadline_extension_requests WHERE mission_id = $1`, [missionId]);
+    await tx.query(`DELETE FROM deadline_history WHERE mission_id = $1`, [missionId]);
+    await tx.query(`DELETE FROM activity_logs WHERE mission_id = $1`, [missionId]);
+    await tx.query(`DELETE FROM comments WHERE mission_id = $1`, [missionId]);
+    await tx.query(
+      `DELETE FROM publication_links
+       WHERE requirement_id IN (SELECT id FROM mission_publication_requirements WHERE mission_id = $1)`,
+      [missionId],
+    );
+    await tx.query(`DELETE FROM mission_publication_requirements WHERE mission_id = $1`, [missionId]);
+    await tx.query(`DELETE FROM notifications WHERE target_type = 'MISSION' AND target_id = $1`, [missionId]);
+    await tx.query(`DELETE FROM missions WHERE id = $1`, [missionId]);
+
+    const cleanReason = (reason ?? "").trim();
+    await writeAudit(
+      {
+        actorId: actor.memberId,
+        action: "MISSION_DELETED",
+        targetType: "MISSION",
+        targetId: missionId,
+        safeDiff: {
+          code: mission.code,
+          title: mission.title,
+          previousStatus: mission.status,
+          deletedTaskCount: taskIds.length,
+          reason: cleanReason || null,
+        },
+        requestId,
+      },
+      tx,
+    );
+
+    return { missionId, code: mission.code, deleted: true as const };
   });
 }

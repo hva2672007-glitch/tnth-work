@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { assertSameOrigin, requireRequestActor } from "@/server/auth/session";
-import { getMissionDetail, updateMission } from "@/server/missions/workflow";
+import { deleteMission, getMissionDetail, updateMission } from "@/server/missions/workflow";
 import { errorJson, okJson } from "@/server/errors";
 
 export const runtime = "nodejs";
@@ -37,6 +37,25 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const input = PatchMissionSchema.parse(await request.json());
     const updated = await updateMission(actor, id, input);
     return okJson(updated);
+  } catch (err) {
+    return errorJson(err);
+  }
+}
+
+export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    assertSameOrigin(request);
+    const actor = await requireRequestActor(request);
+    const { id } = await params;
+    let reason = "";
+    try {
+      const body = (await request.json()) as { reason?: string };
+      if (typeof body?.reason === "string") reason = body.reason;
+    } catch {
+      // body is optional on DELETE
+    }
+    const res = await deleteMission(actor, id, reason);
+    return okJson(res);
   } catch (err) {
     return errorJson(err);
   }

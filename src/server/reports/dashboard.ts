@@ -1,6 +1,6 @@
 import { query } from "@/server/db";
 import type { AuthActor } from "@/server/auth/session";
-import { buildMissionScopeClause, isObserverRole, isWorkerRole } from "@/server/authorization/policy";
+import { buildMissionScopeClause, isObserverRole, isSecretaryRole, isWorkerRole } from "@/server/authorization/policy";
 import { detectBottlenecks } from "@/server/reports/bottlenecks";
 import { currentVnYearMonth, vnMonthRange } from "@/lib/date";
 
@@ -26,7 +26,7 @@ export async function getDashboardSummary(
   const params: unknown[] = [...scope.params];
   const where: string[] = [scope.clause];
 
-  if (isWorkerRole(actor.role)) {
+  if (isWorkerRole(actor.role) || isSecretaryRole(actor.role)) {
     where.push(`m.status <> 'DRAFT'`);
   }
   if (!filters?.allTime) {

@@ -758,20 +758,24 @@ export async function assertCanAccessFile(actor: AuthActor, fileId: string) {
     throw new AppError(403, "FILE_ACCESS_DENIED", "Tài khoản Bậc 06 chỉ được tải sản phẩm cuối cùng của nhiệm vụ đã hoàn thành.");
   }
 
-  // Kho tài liệu lưu trữ nội bộ: kiểm tra đúng quyền truy cập theo khối tài liệu (Mật / Tuyệt mật / HĐĐH / Chung)
-  if (file.purpose === "DOCUMENT_ARCHIVE") {
+  // Tài liệu lưu trữ nội bộ (kể cả tệp SUBMISSION / COUNCIL_DOCUMENT đã được lưu vào Kho tài liệu):
+  // Nếu tệp nằm trong archive_documents đang hoạt động và cấp bậc actor được truy cập khối đó -> cho phép tải.
+  if (
+    file.purpose === "DOCUMENT_ARCHIVE" ||
+    file.purpose === "SUBMISSION" ||
+    file.purpose === "COUNCIL_DOCUMENT"
+  ) {
     const docs = await query<{ block: ArchiveBlock }>(
       `SELECT block FROM archive_documents WHERE active = true AND file_ids @> $1::jsonb`,
       [JSON.stringify([fileId])],
     );
-    if (docs.length === 0) {
-      if (file.uploader_id === actor.memberId) return file;
-      throw new AppError(403, "FILE_ACCESS_DENIED", "Bạn không có quyền truy cập tài liệu lưu trữ này.");
-    }
     if (docs.some((d) => canAccessArchiveBlock(actor.role, d.block))) {
       return file;
     }
-    throw new AppError(403, "FILE_ACCESS_DENIED", "Cấp bậc của bạn không được phép truy cập khối tài liệu lưu trữ này.");
+    if (file.purpose === "DOCUMENT_ARCHIVE") {
+      if (docs.length === 0 && file.uploader_id === actor.memberId) return file;
+      throw new AppError(403, "FILE_ACCESS_DENIED", "Cấp bậc của bạn không được phép truy cập khối tài liệu lưu trữ này.");
+    }
   }
 
   // Biên bản cuộc họp (PDF): thành viên tham dự cuộc họp hoặc người có quyền xem khối Kho tài liệu tương ứng

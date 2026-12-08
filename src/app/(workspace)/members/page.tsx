@@ -836,6 +836,7 @@ export default function MembersPage() {
                           <option value="DEPUTY">{ROLE_LABELS.DEPUTY.full}</option>
                           <option value="DEPUTY_INSPECTOR">{ROLE_LABELS.DEPUTY_INSPECTOR.full}</option>
                           <option value="ACTING_HEAD">{ROLE_LABELS.ACTING_HEAD.full}</option>
+                          <option value="HEAD">{ROLE_LABELS.HEAD.full}</option>
                           <option value="OBSERVER">{ROLE_LABELS.OBSERVER.full}</option>
                           <option value="CHIEF_SECRETARY">{ROLE_LABELS.CHIEF_SECRETARY.full}</option>
                           <option value="DEPUTY_SECRETARY">{ROLE_LABELS.DEPUTY_SECRETARY.full}</option>

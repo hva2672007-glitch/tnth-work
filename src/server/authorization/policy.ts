@@ -227,7 +227,8 @@ export function can(actor: AuthActor, action: PolicyAction, resource: PolicyReso
       if (isDeputyRole(actor.role)) {
         return (
           isTeamLeadership(resource.targetRole as MemberRole) ||
-          isWorkerRole(resource.targetRole as MemberRole)
+          isWorkerRole(resource.targetRole as MemberRole) ||
+          isSecretaryRole(resource.targetRole as MemberRole)
         );
       }
       if (isTeamLeadership(actor.role)) {
@@ -255,7 +256,9 @@ export function can(actor: AuthActor, action: PolicyAction, resource: PolicyReso
       if (isDeputyRole(actor.role)) {
         return Boolean(
           resource.targetRole &&
-            (isTeamLeadership(resource.targetRole) || isWorkerRole(resource.targetRole)),
+            (isTeamLeadership(resource.targetRole) ||
+              isWorkerRole(resource.targetRole) ||
+              isSecretaryRole(resource.targetRole)),
         );
       }
       if (actor.role === "TEAM_LEAD") {
