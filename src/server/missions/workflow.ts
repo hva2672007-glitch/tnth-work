@@ -54,7 +54,7 @@ export interface CreateTaskInput {
 }
 
 export interface CreateMissionInput {
-  groupId: string;
+  groupId?: string | null;
   title: string;
   description: string;
   expectedOutcome?: string;
@@ -439,12 +439,31 @@ export async function createMission(actor: AuthActor, input: CreateMissionInput,
   }
 
   return withTransaction(async (tx) => {
-    const groupRes = await tx.query<{ id: string; active: boolean }>(
-      `SELECT id, active FROM task_groups WHERE id = $1`,
-      [input.groupId],
-    );
-    if (!groupRes.rows[0] || !groupRes.rows[0].active) {
-      throw new AppError(400, "INVALID_GROUP", "Khối nhiệm vụ không tồn tại hoặc đã ngừng hoạt động.");
+    let resolvedGroupId: string;
+    if (input.groupId) {
+      const groupRes = await tx.query<{ id: string; active: boolean }>(
+        `SELECT id, active FROM task_groups WHERE id = $1`,
+        [input.groupId],
+      );
+      if (!groupRes.rows[0] || !groupRes.rows[0].active) {
+        throw new AppError(400, "INVALID_GROUP", "Khối nhiệm vụ không tồn tại hoặc đã ngừng hoạt động.");
+      }
+      resolvedGroupId = groupRes.rows[0].id;
+    } else {
+      // Không gán khối riêng -> tự đưa vào khối "Nhiệm vụ lẻ" (tự tạo nếu chưa có)
+      const singleRes = await tx.query<{ id: string }>(
+        `SELECT id FROM task_groups
+         WHERE active = true AND (code = 'NHIEM_VU_LE' OR lower(trim(name)) = 'nhiệm vụ lẻ')
+         ORDER BY sort_order ASC LIMIT 1`,
+      );
+      if (singleRes.rows[0]) {
+        resolvedGroupId = singleRes.rows[0].id;
+      } else {
+        const insSingle = await tx.query<{ id: string }>(
+          `INSERT INTO task_groups (code, name, sort_order) VALUES ('NHIEM_VU_LE', 'Nhiệm vụ lẻ', 99) RETURNING id`,
+        );
+        resolvedGroupId = insSingle.rows[0].id;
+      }
     }
 
     // Xác minh quyền giao việc cho từng người được chỉ định
@@ -510,7 +529,7 @@ export async function createMission(actor: AuthActor, input: CreateMissionInput,
        ) RETURNING id`,
       [
         code,
-        input.groupId,
+        resolvedGroupId,
         input.title.trim(),
         input.description.trim(),
         (input.expectedOutcome ?? "").trim(),

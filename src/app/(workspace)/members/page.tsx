@@ -39,6 +39,7 @@ interface MemberRow {
   externalAccountId: string;
   username: string;
   displayName: string;
+  avatarFileId?: string | null;
   role: MemberRole;
   accessEnabled: boolean;
   activityStatus: ActivityStatus;
@@ -1001,18 +1002,34 @@ export default function MembersPage() {
                       <tr key={m.id}>
                         <td className="font-mono text-xs font-semibold text-slate-600">{m.memberCode}</td>
                         <td>
-                          <div className="font-semibold text-slate-900">{m.displayName}</div>
-                          <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                            <span>@{m.username}</span>
-                            {m.provider === "local" ? (
-                              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                                Nội bộ
-                              </span>
+                          <div className="flex items-center gap-2.5">
+                            {m.avatarFileId ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={`/api/v1/files/${m.avatarFileId}/download?inline=1`}
+                                alt={m.displayName}
+                                className="h-8 w-8 shrink-0 rounded-full border border-slate-200 object-cover"
+                              />
                             ) : (
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-                                Cổng TNTH
-                              </span>
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-50 text-xs font-bold text-blue-700">
+                                {m.displayName.split(" ").slice(-1)[0]?.[0] ?? "U"}
+                              </div>
                             )}
+                            <div>
+                              <div className="font-semibold text-slate-900">{m.displayName}</div>
+                              <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                                <span>@{m.username}</span>
+                                {m.provider === "local" ? (
+                                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                    Nội bộ
+                                  </span>
+                                ) : (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                                    Cổng TNTH
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td>

@@ -2510,7 +2510,7 @@ export default function MissionDetailPage() {
                       )}
 
                       {sv.note && <p className="mt-1 text-slate-700">Ghi chú: {sv.note}</p>}
-                      {sv.textContent && <p className="mt-1 whitespace-pre-line rounded bg-white p-2 text-slate-700">{sv.textContent}</p>}
+                      {sv.textContent && <p className="mt-1 whitespace-pre-line rounded bg-white p-2 text-justify leading-relaxed text-slate-700">{sv.textContent}</p>}
 
                       {sv.links.length > 0 && (
                         <div className="mt-2 flex flex-wrap gap-2">

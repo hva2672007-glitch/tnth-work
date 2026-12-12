@@ -170,7 +170,7 @@ export default function RegulationsPage() {
             <div className="mt-2 text-xs text-slate-500">
               Ban hành bởi {current.createdByName} · Hiệu lực từ {formatVnDateTime(current.effectiveAt)}
             </div>
-            <div className="mt-4 whitespace-pre-line rounded-lg bg-slate-50 p-4 text-sm leading-relaxed text-slate-800">
+            <div className="mt-4 whitespace-pre-line rounded-lg bg-slate-50 p-4 text-justify text-sm leading-relaxed text-slate-800">
               {current.body}
             </div>
           </>

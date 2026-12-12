@@ -75,7 +75,7 @@ export async function runScheduledJobs(
      JOIN missions m ON m.id = t.mission_id
      WHERE ta.status IN ('PENDING', 'ACCEPTED', 'REVISION_REQUIRED')
        AND t.status NOT IN ('DRAFT', 'COMPLETED', 'CANCELLED', 'ON_HOLD')
-       AND m.status NOT IN ('DRAFT', 'COMPLETED', 'CANCELLED', 'ON_HOLD')`,
+       AND m.status NOT IN ('DRAFT', 'COMPLETED', 'CANCELLED', 'ON_HOLD', 'AWAITING_PUBLICATION')`,
   );
 
   const nowMs = now.getTime();

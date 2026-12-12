@@ -314,6 +314,12 @@ export default function MemberDetailPage() {
   const canEdit = data.permissions.canEdit;
   const readOnly = !canEdit || !isEditing;
 
+  const fmtDate = (iso: string) => {
+    if (!iso) return "—";
+    const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+  };
+
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -446,115 +452,160 @@ export default function MemberDetailPage() {
         <div className="sm:col-span-2">
           <h2 className="text-sm font-bold text-slate-900">Thông tin cá nhân &amp; liên hệ</h2>
         </div>
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">Họ và tên *</label>
-          <input disabled={readOnly} value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">Ngày tháng năm sinh</label>
-          <input disabled={readOnly} type="date" value={dob} onChange={(e) => setDob(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">Nơi sinh</label>
-          <input disabled={readOnly} value={birthplace} onChange={(e) => setBirthplace(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">Quê quán</label>
-          <input disabled={readOnly} value={hometown} onChange={(e) => setHometown(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">Email liên hệ</label>
-          <input disabled={readOnly} type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">Số điện thoại</label>
-          <input disabled={readOnly} value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">Đơn vị học tập / công tác hiện tại</label>
-          <input disabled={readOnly} value={currentOrg} onChange={(e) => setCurrentOrg(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-700">Ngày bắt đầu công tác tại Ban</label>
-          <input disabled={readOnly} type="date" value={joinedOn} onChange={(e) => setJoinedOn(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
-        </div>
 
-        {/* Thông tin Đoàn viên, Đảng viên & Chức vụ Đoàn - Hội - Đội */}
-        <div className="border-t border-slate-100 pt-4 sm:col-span-2 grid gap-4 sm:grid-cols-2">
-          <div className="sm:col-span-2">
-            <h3 className="text-xs font-bold uppercase tracking-wide text-blue-800">Thông tin Đoàn – Đảng &amp; Chức vụ Đoàn – Hội – Đội</h3>
-          </div>
-          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
-            <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
-              <input
-                disabled={readOnly}
-                type="checkbox"
-                checked={isUnionMember}
-                onChange={(e) => setIsUnionMember(e.target.checked)}
-              />
-              Là Đoàn viên TNCS Hồ Chí Minh
-            </label>
-            {isUnionMember && (
-              <div>
-                <label className="mb-1 block text-xs text-slate-600">Ngày vào Đoàn</label>
+        {readOnly ? (
+          <>
+            {[
+              { label: "Họ và tên", value: fullName || "—" },
+              { label: "Ngày tháng năm sinh", value: fmtDate(dob) },
+              { label: "Nơi sinh", value: birthplace || "—" },
+              { label: "Quê quán", value: hometown || "—" },
+              { label: "Email liên hệ", value: email || "—" },
+              { label: "Số điện thoại", value: phone || "—" },
+              { label: "Đơn vị học tập / công tác hiện tại", value: currentOrg || "—" },
+              { label: "Ngày bắt đầu công tác tại Ban", value: fmtDate(joinedOn) },
+            ].map((row) => (
+              <div key={row.label} className="rounded-lg bg-slate-50/70 px-3 py-2">
+                <div className="text-[11px] font-medium text-slate-500">{row.label}</div>
+                <div className="mt-0.5 text-sm font-semibold text-slate-900">{row.value}</div>
+              </div>
+            ))}
+
+            <div className="grid gap-3 border-t border-slate-100 pt-4 sm:col-span-2 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-blue-800">
+                  Thông tin Đoàn – Đảng &amp; Chức vụ Đoàn – Hội – Đội
+                </h3>
+              </div>
+              <div className="rounded-lg bg-slate-50/70 px-3 py-2">
+                <div className="text-[11px] font-medium text-slate-500">Đoàn viên TNCS Hồ Chí Minh</div>
+                <div className="mt-0.5 text-sm font-semibold text-slate-900">
+                  {isUnionMember
+                    ? `Có${unionJoinedOn ? ` (Ngày vào Đoàn: ${fmtDate(unionJoinedOn)})` : ""}`
+                    : "Chưa / Không khai báo"}
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-50/70 px-3 py-2">
+                <div className="text-[11px] font-medium text-slate-500">Đảng viên Đảng Cộng sản Việt Nam</div>
+                <div className="mt-0.5 text-sm font-semibold text-slate-900">
+                  {isPartyMember
+                    ? `Có${partyProbationaryOn ? ` · Dự bị: ${fmtDate(partyProbationaryOn)}` : ""}${partyOfficialOn ? ` · Chính thức: ${fmtDate(partyOfficialOn)}` : ""}`
+                    : "Chưa / Không khai báo"}
+                </div>
+              </div>
+              <div className="rounded-lg bg-slate-50/70 px-3 py-2 sm:col-span-2">
+                <div className="text-[11px] font-medium text-slate-500">Chức vụ Đoàn – Hội – Đội hiện nay</div>
+                <div className="mt-0.5 text-sm font-semibold text-slate-900">{youthUnionPosition || "—"}</div>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Họ và tên *</label>
+              <input value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Ngày tháng năm sinh</label>
+              <input type="date" value={dob} onChange={(e) => setDob(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Nơi sinh</label>
+              <input value={birthplace} onChange={(e) => setBirthplace(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Quê quán</label>
+              <input value={hometown} onChange={(e) => setHometown(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Email liên hệ</label>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Số điện thoại</label>
+              <input value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Đơn vị học tập / công tác hiện tại</label>
+              <input value={currentOrg} onChange={(e) => setCurrentOrg(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Ngày bắt đầu công tác tại Ban</label>
+              <input type="date" value={joinedOn} onChange={(e) => setJoinedOn(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+
+            {/* Thông tin Đoàn viên, Đảng viên & Chức vụ Đoàn - Hội - Đội */}
+            <div className="border-t border-slate-100 pt-4 sm:col-span-2 grid gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-blue-800">Thông tin Đoàn – Đảng &amp; Chức vụ Đoàn – Hội – Đội</h3>
+              </div>
+              <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={isUnionMember}
+                    onChange={(e) => setIsUnionMember(e.target.checked)}
+                  />
+                  Là Đoàn viên TNCS Hồ Chí Minh
+                </label>
+                {isUnionMember && (
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-600">Ngày vào Đoàn</label>
+                    <input
+                      type="date"
+                      value={unionJoinedOn}
+                      onChange={(e) => setUnionJoinedOn(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={isPartyMember}
+                    onChange={(e) => setIsPartyMember(e.target.checked)}
+                  />
+                  Là Đảng viên Đảng Cộng sản Việt Nam
+                </label>
+                {isPartyMember && (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs text-slate-600">Ngày vào Đảng (dự bị)</label>
+                      <input
+                        type="date"
+                        value={partyProbationaryOn}
+                        onChange={(e) => setPartyProbationaryOn(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-slate-600">Ngày vào Đảng (chính thức)</label>
+                      <input
+                        type="date"
+                        value={partyOfficialOn}
+                        onChange={(e) => setPartyOfficialOn(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Chức vụ Đoàn – Hội – Đội hiện nay</label>
                 <input
-                  disabled={readOnly}
-                  type="date"
-                  value={unionJoinedOn}
-                  onChange={(e) => setUnionJoinedOn(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm disabled:bg-slate-50"
+                  value={youthUnionPosition}
+                  onChange={(e) => setYouthUnionPosition(e.target.value)}
+                  placeholder="VD: Ủy viên Ban Chấp hành Đoàn trường, Chủ tịch Hội Sinh viên trường..."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
-            )}
-          </div>
-
-          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
-            <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
-              <input
-                disabled={readOnly}
-                type="checkbox"
-                checked={isPartyMember}
-                onChange={(e) => setIsPartyMember(e.target.checked)}
-              />
-              Là Đảng viên Đảng Cộng sản Việt Nam
-            </label>
-            {isPartyMember && (
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs text-slate-600">Ngày vào Đảng (dự bị)</label>
-                  <input
-                    disabled={readOnly}
-                    type="date"
-                    value={partyProbationaryOn}
-                    onChange={(e) => setPartyProbationaryOn(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm disabled:bg-slate-50"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-slate-600">Ngày vào Đảng (chính thức)</label>
-                  <input
-                    disabled={readOnly}
-                    type="date"
-                    value={partyOfficialOn}
-                    onChange={(e) => setPartyOfficialOn(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm disabled:bg-slate-50"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Chức vụ Đoàn – Hội – Đội hiện nay</label>
-            <input
-              disabled={readOnly}
-              value={youthUnionPosition}
-              onChange={(e) => setYouthUnionPosition(e.target.value)}
-              placeholder="VD: Ủy viên Ban Chấp hành Đoàn trường, Chủ tịch Hội Sinh viên trường..."
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
-            />
-          </div>
-        </div>
+            </div>
+          </>
+        )}
 
         <div className="border-t border-slate-100 pt-4 sm:col-span-2">
           <SocialLinksField items={socialEntries} onChange={setSocialEntries} disabled={readOnly} />

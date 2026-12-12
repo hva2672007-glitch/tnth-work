@@ -1575,17 +1575,19 @@ describe("Integration End-to-End theo kịch bản mục 18.3", () => {
     const dash = await getDashboardSummary(head);
     expect(dash.missions.overdue).toBe(overdueList.length);
 
-    // 4. Tách / chuyển nhiều nhiệm vụ từ khối cũ sang khối mới tạo trực tiếp
+    // 4. Tạo nhiệm vụ KHÔNG gán khối riêng -> tự vào khối "Nhiệm vụ lẻ", rồi tách/chuyển nhiều nhiệm vụ sang khối mới tạo trực tiếp
     const mSplit2 = await createMission(head, {
-      groupId: groupAId,
+      groupId: null,
       title: "Nhiệm vụ lẻ cần tách sang khối chuyên đề",
-      description: "Kiểm tra tách nhóm nhiệm vụ lẻ thành khối riêng",
+      description: "Kiểm tra tạo nhiệm vụ không chọn khối (tự vào Nhiệm vụ lẻ) rồi tách thành khối riêng",
       ownerId: head.memberId,
       deadline: new Date(Date.now() + 48 * 3600_000).toISOString(),
       tasks: [
         { tempKey: "sp1", title: "Đầu việc tách khối", ownerTeamId: teamNdId, deadline: new Date(Date.now() + 48 * 3600_000).toISOString(), assigneeIds: [memNd.memberId] },
       ],
     });
+    const mSplit2Initial = await getMissionDetail(head, mSplit2.id);
+    expect(mSplit2Initial.groupName).toBe("Nhiệm vụ lẻ");
 
     const moved = await moveMissionsToGroup(head, {
       missionIds: [mFb.id, mSplit2.id],

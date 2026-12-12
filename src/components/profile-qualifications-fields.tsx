@@ -77,6 +77,123 @@ export function ProfileQualificationsSection({
   onTrainingCertificatesChange: (next: TrainingCertificateEntry[]) => void;
   disabled: boolean;
 }) {
+  const fmtDate = (iso: string) => {
+    if (!iso) return "";
+    const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+  };
+
+  if (disabled) {
+    return (
+      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+        <h2 className="inline-flex items-center gap-2 text-sm font-bold text-slate-900">
+          <GraduationCap className="h-4 w-4 text-blue-600" />
+          Trình độ học vấn, chuyên môn, lý luận chính trị, ngoại ngữ, tin học &amp; bồi dưỡng nghiệp vụ
+        </h2>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-lg bg-slate-50/70 px-3 py-2">
+            <div className="text-[11px] font-medium text-slate-500">Giáo dục phổ thông</div>
+            <div className="mt-0.5 text-sm font-semibold text-slate-900">{generalEducationLevel || "—"}</div>
+          </div>
+          <div className="rounded-lg bg-slate-50/70 px-3 py-2">
+            <div className="text-[11px] font-medium text-slate-500">Trình độ chuyên môn</div>
+            <div className="mt-0.5 text-sm font-semibold text-slate-900">{professionalQualification || "—"}</div>
+          </div>
+          <div className="rounded-lg bg-slate-50/70 px-3 py-2">
+            <div className="text-[11px] font-medium text-slate-500">Lý luận chính trị</div>
+            <div className="mt-0.5 text-sm font-semibold text-slate-900">{politicalTheoryLevel || "—"}</div>
+          </div>
+        </div>
+
+        {/* Ngoại ngữ (View Mode) */}
+        <div className="space-y-1.5 border-t border-slate-100 pt-3">
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
+            <Languages className="h-3.5 w-3.5 text-blue-600" /> Trình độ ngoại ngữ
+          </div>
+          {foreignLanguages.length === 0 ? (
+            <p className="text-xs text-slate-400">Chưa khai báo.</p>
+          ) : (
+            <ul className="space-y-1.5 text-xs text-slate-800">
+              {foreignLanguages.map((item, idx) => {
+                const details = [
+                  item.kind === "DEGREE" ? "Bằng cử nhân ngôn ngữ" : item.certificateType || "Chứng chỉ ngoại ngữ",
+                  item.score ? `Điểm: ${item.score}` : "",
+                  item.level ? `Bậc: ${item.level}` : "",
+                  item.issuedPlace ? `Nơi cấp: ${item.issuedPlace}` : "",
+                  item.issuedDate ? `Ngày cấp: ${fmtDate(item.issuedDate)}` : "",
+                  item.certificateNumber ? `Số hiệu: ${item.certificateNumber}` : "",
+                ].filter(Boolean);
+                return (
+                  <li key={idx} className="rounded-lg bg-slate-50/70 px-3 py-2 leading-relaxed">
+                    <span className="font-bold text-slate-900">{item.language || "Ngoại ngữ"}</span>
+                    {details.length > 0 && <span className="text-slate-700"> — {details.join(" · ")}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {/* Tin học (View Mode) */}
+        <div className="space-y-1.5 border-t border-slate-100 pt-3">
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
+            <Laptop className="h-3.5 w-3.5 text-indigo-600" /> Trình độ tin học
+          </div>
+          {itCertificates.length === 0 ? (
+            <p className="text-xs text-slate-400">Chưa khai báo.</p>
+          ) : (
+            <ul className="space-y-1.5 text-xs text-slate-800">
+              {itCertificates.map((item, idx) => {
+                const details = [
+                  item.score ? `Điểm: ${item.score}` : "",
+                  item.issuedPlace ? `Nơi cấp: ${item.issuedPlace}` : "",
+                  item.issuedDate ? `Ngày cấp: ${fmtDate(item.issuedDate)}` : "",
+                  item.certificateNumber ? `Số hiệu: ${item.certificateNumber}` : "",
+                ].filter(Boolean);
+                return (
+                  <li key={idx} className="rounded-lg bg-slate-50/70 px-3 py-2 leading-relaxed">
+                    <span className="font-bold text-slate-900">{item.certificateType || "Chứng chỉ tin học"}</span>
+                    {details.length > 0 && <span className="text-slate-700"> — {details.join(" · ")}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {/* Bồi dưỡng nghiệp vụ (View Mode) */}
+        <div className="space-y-1.5 border-t border-slate-100 pt-3">
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
+            <BookOpen className="h-3.5 w-3.5 text-emerald-600" /> Chứng chỉ, chứng nhận bồi dưỡng kiến thức, nghiệp vụ
+          </div>
+          {trainingCertificates.length === 0 ? (
+            <p className="text-xs text-slate-400">Chưa khai báo.</p>
+          ) : (
+            <ul className="space-y-1.5 text-xs text-slate-800">
+              {trainingCertificates.map((item, idx) => {
+                const details = [
+                  item.issuer ? `Đơn vị cấp: ${item.issuer}` : "",
+                  item.issuedPlace ? `Nơi cấp: ${item.issuedPlace}` : "",
+                  item.issuedDate ? `Ngày cấp: ${fmtDate(item.issuedDate)}` : "",
+                  item.certificateNumber ? `Số hiệu: ${item.certificateNumber}` : "",
+                ].filter(Boolean);
+                return (
+                  <li key={idx} className="rounded-lg bg-slate-50/70 px-3 py-2 leading-relaxed">
+                    <span className="font-bold text-slate-900">
+                      [{item.kind === "CHUNG_CHI" ? "Chứng chỉ" : "Chứng nhận"}] {item.courseName || "Khóa bồi dưỡng"}
+                    </span>
+                    {details.length > 0 && <span className="text-slate-700"> — {details.join(" · ")}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="space-y-5 rounded-xl border border-slate-200 bg-white p-5">
       <div>

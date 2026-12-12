@@ -452,7 +452,7 @@ function InitiativesContent() {
                       </div>
                     )}
                   </div>
-                  <p className="whitespace-pre-line text-sm text-slate-700">{item.description}</p>
+                  <p className="whitespace-pre-line text-justify text-sm leading-relaxed text-slate-700">{item.description}</p>
                   <div className="flex flex-wrap gap-2 text-xs">
                     {item.participants.map((p) => (
                       <span key={p.memberId} className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5">

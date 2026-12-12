@@ -148,7 +148,6 @@ export default function NewMissionPage() {
         setTeams(t);
         setChannels(c);
         setMembers(m.filter((x) => x.role !== "OBSERVER"));
-        if (g[0]) setGroupId((prev) => prev || g[0].id);
         const preferredTeamId =
           (actor?.role === "TEAM_LEAD" || actor?.role === "TEAM_DEPUTY") && actor.leadTeamIds[0]
             ? actor.leadTeamIds[0]
@@ -484,7 +483,7 @@ export default function NewMissionPage() {
       ];
 
       const payload = {
-        groupId,
+        groupId: groupId || null,
         title: cleanMissionTitle,
         description,
         expectedOutcome,
@@ -570,7 +569,7 @@ export default function NewMissionPage() {
           </div>
           <div className="min-w-0">
             <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
-              <label className="text-xs font-semibold text-slate-700">Khối nhiệm vụ *</label>
+              <label className="text-xs font-semibold text-slate-700">Khối nhiệm vụ (tùy chọn)</label>
               {capabilities?.canManageGroups && (
                 <button
                   type="button"
@@ -587,6 +586,7 @@ export default function NewMissionPage() {
               onChange={(e) => setGroupId(e.target.value)}
               className="w-full max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
+              <option value="">— Không gán khối riêng (tự đưa vào Nhiệm vụ lẻ) —</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}

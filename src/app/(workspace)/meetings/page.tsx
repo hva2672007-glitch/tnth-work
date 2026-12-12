@@ -643,7 +643,7 @@ function MeetingsContent() {
                 </div>
 
                 {m.agenda && (
-                  <p className="mt-3 whitespace-pre-line rounded-lg bg-slate-50 p-3 text-xs text-slate-700">{m.agenda}</p>
+                  <p className="mt-3 whitespace-pre-line rounded-lg bg-slate-50 p-3 text-justify text-xs leading-relaxed text-slate-700">{m.agenda}</p>
                 )}
 
                 {/* Tài liệu đính kèm & Tài liệu trình HĐĐH */}

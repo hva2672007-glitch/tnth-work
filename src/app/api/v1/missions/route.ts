@@ -35,7 +35,7 @@ const TaskSchema = z.object({
 });
 
 const CreateMissionSchema = z.object({
-  groupId: z.string().uuid("Chọn khối nhiệm vụ hợp lệ."),
+  groupId: z.string().uuid("Chọn khối nhiệm vụ hợp lệ.").nullable().optional(),
   title: z.string().min(3, "Tên nhiệm vụ tối thiểu 3 ký tự.").max(240),
   description: z.string().min(3, "Mô tả yêu cầu tối thiểu 3 ký tự.").max(8000),
   expectedOutcome: z.string().max(4000).optional(),

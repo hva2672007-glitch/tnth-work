@@ -448,6 +448,9 @@ export async function reviewSubmissionVersion(
       );
     }
 
+    const feedbackSuffix =
+      cleanFeedbackFileIds.length > 0 ? ` (kèm ${cleanFeedbackFileIds.length} tệp nhận xét)` : "";
+
     await createNotifications(
       notifiedMembers,
       {
@@ -460,8 +463,8 @@ export async function reviewSubmissionVersion(
             : `Sản phẩm ${v.task_code} v${v.version_no} cần chỉnh sửa`,
         message:
           decision === "APPROVED"
-            ? `${actor.displayName} đã phê duyệt sản phẩm task "${v.task_title}".`
-            : `${actor.displayName} yêu cầu chỉnh sửa: ${input.note!.trim()}`,
+            ? `${actor.displayName} đã phê duyệt sản phẩm task "${v.task_title}"${feedbackSuffix}.`
+            : `${actor.displayName} yêu cầu chỉnh sửa${feedbackSuffix}: ${input.note!.trim()}`,
         link: `/missions/${v.mission_id}`,
       },
       tx,
@@ -475,8 +478,8 @@ export async function reviewSubmissionVersion(
         action: decision === "APPROVED" ? "SUBMISSION_APPROVED" : "SUBMISSION_REVISION_REQUIRED",
         summary:
           decision === "APPROVED"
-            ? `${actor.displayName} đã nghiệm thu hoàn thành sản phẩm v${v.version_no} của task "${v.task_title}".`
-            : `${actor.displayName} yêu cầu sửa sản phẩm v${v.version_no} (${input.note!.trim()}).`,
+            ? `${actor.displayName} đã nghiệm thu hoàn thành sản phẩm v${v.version_no} của task "${v.task_title}"${feedbackSuffix}.`
+            : `${actor.displayName} yêu cầu sửa sản phẩm v${v.version_no}${feedbackSuffix} (${input.note!.trim()}).`,
       },
       tx,
     );

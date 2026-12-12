@@ -333,7 +333,7 @@ export async function detectBottlenecks(
         missionId: m.id,
         missionCode: m.code,
         title: `${m.code}: ${m.title}`,
-        cause: `Đã nghiệm thu đủ task nhưng còn ${Number(m.req_pubs) - Number(m.done_pubs)} kênh đăng tải bắt buộc chưa hoàn tất.`,
+        cause: `Đã nghiệm thu đủ task, đang chờ lịch đăng tải / cập nhật link cho ${Number(m.req_pubs) - Number(m.done_pubs)} kênh bắt buộc.`,
         responsibleName: m.owner_name,
         link: `/missions/${m.id}`,
         detectedAt: nowIso,

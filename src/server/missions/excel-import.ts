@@ -31,6 +31,14 @@ function cellToString(val: unknown): string {
 
 function parseVnDeadlineCell(val: unknown): Date {
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    // Ô chỉ nhập ngày trong Excel thường được parse thành 00:00:00Z -> giữ nguyên ngày ở cuối ngày giờ Việt Nam
+    if (val.getUTCHours() === 0 && val.getUTCMinutes() === 0 && val.getUTCSeconds() === 0) {
+      const yyyy = val.getUTCFullYear();
+      const mm = String(val.getUTCMonth() + 1).padStart(2, "0");
+      const dd = String(val.getUTCDate()).padStart(2, "0");
+      const vnEndOfDay = new Date(`${yyyy}-${mm}-${dd}T23:59:00+07:00`);
+      if (!Number.isNaN(vnEndOfDay.getTime())) return vnEndOfDay;
+    }
     return val;
   }
   const s = cellToString(val);
@@ -480,17 +488,20 @@ export async function importMissionsFromExcel(
         );
       }
 
-      const taskStatus: TaskStatus = isCompleted
+      const isTaskDone = isCompleted || item.status === "AWAITING_PUBLICATION";
+      const taskStatus: TaskStatus = isTaskDone
         ? "COMPLETED"
         : isDraft
           ? "DRAFT"
-          : item.status === "CANCELLED"
-            ? "CANCELLED"
-            : item.status === "ON_HOLD"
-              ? "ON_HOLD"
-              : item.status === "IN_PROGRESS"
-                ? "IN_PROGRESS"
-                : "ASSIGNED";
+          : item.status === "AWAITING_REVIEW"
+            ? "SUBMITTED"
+            : item.status === "CANCELLED"
+              ? "CANCELLED"
+              : item.status === "ON_HOLD"
+                ? "ON_HOLD"
+                : item.status === "IN_PROGRESS"
+                  ? "IN_PROGRESS"
+                  : "ASSIGNED";
 
       for (let tIdx = 0; tIdx < item.teamObjs.length; tIdx++) {
         const tm = item.teamObjs[tIdx];
@@ -517,7 +528,7 @@ export async function importMissionsFromExcel(
             item.importance,
             dueIso,
             taskStatus,
-            isCompleted ? dueIso : null,
+            isTaskDone ? dueIso : null,
           ],
         );
         const taskId = tIns.rows[0].id;
@@ -533,9 +544,9 @@ export async function importMissionsFromExcel(
                 taskId,
                 asg.id,
                 actor.memberId,
-                isCompleted ? "COMPLETED" : "PENDING",
+                isTaskDone ? "COMPLETED" : "PENDING",
                 dueIso,
-                isCompleted ? dueIso : null,
+                isTaskDone ? dueIso : null,
               ],
             );
           }
