@@ -315,6 +315,65 @@ describe("Đồ thị phụ thuộc, Đồng xác nhận, Excel & Bảo mật t�
       'Bài đăng tạp chí chuyên ngành: "Chuyển đổi số giáo dục", Vai trò: Tác giả chính, đăng trên Tạp chí Giáo dục (Số 12), năm 2026',
     );
 
+    // Kiểm tra phrasing thông minh cho Huy chương Vàng / Giải Tư / Triển vọng và không lặp chữ "cấp"
+    const medalLine = formatAcademicAchievement({
+      kind: "COMPETITION",
+      prize: "Huy chương Vàng",
+      scope: "Cá nhân",
+      field: "Tin học",
+      title: "Olympic Tin học Sinh viên",
+      level: "Quốc gia",
+      schoolYear: "2025 - 2026",
+      authorRole: "",
+      venue: "",
+      issueOrCode: "",
+      yearOrDate: "",
+      docType: "Giấy chứng nhận",
+      docNumber: "12/CN",
+      issuer: "Hội Tin học VN",
+      issueDate: "2026-04-10",
+    });
+    expect(medalLine).toContain('Đạt Huy chương Vàng (Cá nhân) lĩnh vực Tin học tại cuộc thi "Olympic Tin học Sinh viên" cấp Quốc gia');
+
+    const fourthPrizeLine = formatAcademicAchievement({
+      kind: "COMPETITION",
+      prize: "Tư",
+      scope: "Đội tuyển",
+      field: "Toán học",
+      title: "HSG Thành phố",
+      level: "cấp Tỉnh, Thành phố",
+      schoolYear: "2025 - 2026",
+      authorRole: "",
+      venue: "",
+      issueOrCode: "",
+      yearOrDate: "",
+      docType: "",
+      docNumber: "",
+      issuer: "",
+      issueDate: "",
+    });
+    expect(fourthPrizeLine).toContain('Đạt giải Tư (Đội tuyển) lĩnh vực Toán học tại cuộc thi "HSG Thành phố" cấp Tỉnh, Thành phố');
+    expect(fourthPrizeLine).not.toContain("cấp cấp");
+
+    const prospectLine = formatAcademicAchievement({
+      kind: "COMPETITION",
+      prize: "Triển vọng",
+      scope: "Nhóm",
+      field: "",
+      title: "Nghiên cứu khoa học trẻ",
+      level: "Bộ, Ngành",
+      schoolYear: "2026",
+      authorRole: "",
+      venue: "",
+      issueOrCode: "",
+      yearOrDate: "",
+      docType: "",
+      docNumber: "",
+      issuer: "",
+      issueDate: "",
+    });
+    expect(prospectLine).toContain('Đạt giải Triển vọng (Nhóm) tại cuộc thi "Nghiên cứu khoa học trẻ" cấp Bộ, Ngành');
+
     // Kiểm tra round-trip giai đoạn học tập chỉ có "Từ ..." hoặc "Đến ..." không bị lặp chữ
     expect(parseEducationRecord({ period: "Từ 2021", school: "ĐH Bách khoa", major: "" })).toEqual({
       fromYear: "2021",

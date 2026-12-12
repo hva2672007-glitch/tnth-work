@@ -144,7 +144,14 @@ interface MissionDetail {
       submittedByName: string;
       state: string;
       canReview: boolean;
-      review: { id: string; decision: string; note: string; reviewerName: string; reviewedAt: string } | null;
+      review: {
+        id: string;
+        decision: string;
+        note: string;
+        reviewerName: string;
+        reviewedAt: string;
+        feedbackFiles?: { id: string; originalName: string; safeMime: string; sizeBytes: number }[];
+      } | null;
       files: { id: string; originalName: string; relativePath: string | null; safeMime: string; sizeBytes: number }[];
     }>;
   }>;
@@ -329,6 +336,17 @@ export default function MissionDetailPage() {
   const [subText, setSubText] = useState("");
   const [subFiles, setSubFiles] = useState<Array<{ id: string; originalName: string }>>([]);
   const [uploading, setUploading] = useState(false);
+
+  // Form nghiệm thu / trả lại sửa kèm tệp feedback tùy chọn
+  const [reviewForm, setReviewForm] = useState<{
+    versionId: string;
+    versionNo: number;
+    action: "approve" | "request-revision";
+  } | null>(null);
+  const [reviewNote, setReviewNote] = useState("");
+  const [reviewFeedbackFiles, setReviewFeedbackFiles] = useState<Array<{ id: string; originalName: string }>>([]);
+  const [uploadingFeedback, setUploadingFeedback] = useState(false);
+  const [submittingReview, setSubmittingReview] = useState(false);
 
   // Form thêm link đăng tải
   const [pubReqId, setPubReqId] = useState("");
@@ -832,6 +850,58 @@ export default function MissionDetailPage() {
     }
   };
 
+  const handleUploadFeedbackFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setUploadingFeedback(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append("purpose", "REVIEW_FEEDBACK");
+      for (const f of Array.from(fileList)) {
+        form.append("files", f);
+      }
+      const res = await apiFetch<{ files: Array<{ id: string; originalName: string }> }>("/api/v1/files", {
+        method: "POST",
+        body: form,
+      });
+      setReviewFeedbackFiles((prev) => [...prev, ...res.files]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Tải tệp feedback thất bại.");
+    } finally {
+      setUploadingFeedback(false);
+    }
+  };
+
+  const handleSubmitReview = async () => {
+    if (!reviewForm) return;
+    if (reviewForm.action === "request-revision" && !reviewNote.trim()) {
+      setError("Khi yêu cầu chỉnh sửa bắt buộc nhập nhận xét chi tiết.");
+      return;
+    }
+    setSubmittingReview(true);
+    try {
+      await runAction(
+        () =>
+          apiFetch(`/api/v1/submission-versions/${reviewForm.versionId}/${reviewForm.action}`, {
+            method: "POST",
+            idempotencyKey: randomIdempotencyKey(),
+            body: JSON.stringify({
+              note: reviewNote.trim(),
+              feedbackFileIds: reviewFeedbackFiles.map((f) => f.id),
+            }),
+          }),
+        reviewForm.action === "approve"
+          ? `Đã phê duyệt phiên bản v${reviewForm.versionNo}!`
+          : `Đã gửi yêu cầu chỉnh sửa cho v${reviewForm.versionNo}.`,
+      );
+      setReviewForm(null);
+      setReviewNote("");
+      setReviewFeedbackFiles([]);
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
   const handleSubmitProduct = async () => {
     if (!submitTaskId) return;
     await runAction(async () => {
@@ -1134,7 +1204,7 @@ export default function MissionDetailPage() {
               ))}
             </div>
           )}
-          <p className="whitespace-pre-line">{mission.description}</p>
+          <p className="whitespace-pre-line text-justify leading-relaxed">{mission.description}</p>
           {mission.expectedOutcome && (
             <p className="text-xs text-slate-600">
               <strong>Đầu ra kỳ vọng:</strong> {mission.expectedOutcome}
@@ -2324,16 +2394,9 @@ export default function MissionDetailPage() {
                             <button
                               type="button"
                               onClick={() => {
-                                const note = window.prompt("Nhận xét nghiệm thu (tuỳ chọn):", "Đạt yêu cầu") ?? "";
-                                void runAction(
-                                  () =>
-                                    apiFetch(`/api/v1/submission-versions/${sv.versionId}/approve`, {
-                                      method: "POST",
-                                      idempotencyKey: randomIdempotencyKey(),
-                                      body: JSON.stringify({ note }),
-                                    }),
-                                  `Đã phê duyệt phiên bản v${sv.versionNo}!`,
-                                );
+                                setReviewForm({ versionId: sv.versionId, versionNo: sv.versionNo, action: "approve" });
+                                setReviewNote("Đạt yêu cầu");
+                                setReviewFeedbackFiles([]);
                               }}
                               className="rounded-md bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
                             >
@@ -2342,17 +2405,9 @@ export default function MissionDetailPage() {
                             <button
                               type="button"
                               onClick={() => {
-                                const note = window.prompt("Nhập nội dung yêu cầu chỉnh sửa (bắt buộc):");
-                                if (!note) return;
-                                void runAction(
-                                  () =>
-                                    apiFetch(`/api/v1/submission-versions/${sv.versionId}/request-revision`, {
-                                      method: "POST",
-                                      idempotencyKey: randomIdempotencyKey(),
-                                      body: JSON.stringify({ note }),
-                                    }),
-                                  `Đã gửi yêu cầu chỉnh sửa cho v${sv.versionNo}.`,
-                                );
+                                setReviewForm({ versionId: sv.versionId, versionNo: sv.versionNo, action: "request-revision" });
+                                setReviewNote("");
+                                setReviewFeedbackFiles([]);
                               }}
                               className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1 font-semibold text-red-700 hover:bg-red-100"
                             >
@@ -2361,6 +2416,98 @@ export default function MissionDetailPage() {
                           </div>
                         )}
                       </div>
+
+                      {/* Form nghiệm thu / trả lại sửa kèm tệp feedback tùy chọn */}
+                      {reviewForm && reviewForm.versionId === sv.versionId && (
+                        <div
+                          className={`mt-2.5 space-y-2.5 rounded-lg border p-3 ${
+                            reviewForm.action === "approve"
+                              ? "border-emerald-300 bg-emerald-50/50"
+                              : "border-red-200 bg-red-50/50"
+                          }`}
+                        >
+                          <div className="font-bold text-slate-900">
+                            {reviewForm.action === "approve"
+                              ? `Phê duyệt nghiệm thu phiên bản v${sv.versionNo}`
+                              : `Yêu cầu chỉnh sửa phiên bản v${sv.versionNo} (kèm nhận xét & tệp feedback tuỳ chọn)`}
+                          </div>
+                          <textarea
+                            rows={2}
+                            value={reviewNote}
+                            onChange={(e) => setReviewNote(e.target.value)}
+                            placeholder={
+                              reviewForm.action === "approve"
+                                ? "Nhận xét nghiệm thu (tuỳ chọn)..."
+                                : "Nhập rõ nội dung cần chỉnh sửa (bắt buộc)..."
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                              <Upload className="h-3.5 w-3.5" />
+                              {uploadingFeedback ? "Đang tải tệp..." : "Đính kèm tệp feedback (tuỳ chọn)"}
+                              <input
+                                type="file"
+                                multiple
+                                disabled={uploadingFeedback}
+                                className="hidden"
+                                onChange={(e) => {
+                                  void handleUploadFeedbackFiles(e.target.files);
+                                  e.target.value = "";
+                                }}
+                              />
+                            </label>
+                            {reviewFeedbackFiles.map((f) => (
+                              <span
+                                key={f.id}
+                                className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 text-xs text-slate-800 ring-1 ring-slate-200"
+                              >
+                                {f.originalName}
+                                <button
+                                  type="button"
+                                  onClick={() => setReviewFeedbackFiles((prev) => prev.filter((x) => x.id !== f.id))}
+                                  className="font-bold text-red-500 hover:text-red-700"
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={
+                                submittingReview ||
+                                uploadingFeedback ||
+                                (reviewForm.action === "request-revision" && !reviewNote.trim())
+                              }
+                              onClick={() => void handleSubmitReview()}
+                              className={`rounded-md px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 ${
+                                reviewForm.action === "approve"
+                                  ? "bg-emerald-600 hover:bg-emerald-700"
+                                  : "bg-red-600 hover:bg-red-700"
+                              }`}
+                            >
+                              {submittingReview
+                                ? "Đang gửi..."
+                                : reviewForm.action === "approve"
+                                  ? "Xác nhận duyệt"
+                                  : "Gửi yêu cầu sửa"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReviewForm(null);
+                                setReviewNote("");
+                                setReviewFeedbackFiles([]);
+                              }}
+                              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {sv.note && <p className="mt-1 text-slate-700">Ghi chú: {sv.note}</p>}
                       {sv.textContent && <p className="mt-1 whitespace-pre-line rounded bg-white p-2 text-slate-700">{sv.textContent}</p>}
@@ -2397,9 +2544,26 @@ export default function MissionDetailPage() {
                       )}
 
                       {sv.review && (
-                        <div className="mt-2 rounded border border-slate-200 bg-white px-2.5 py-1.5 text-slate-700">
-                          <strong>Nghiệm thu ({sv.review.reviewerName} · {formatVnDateTime(sv.review.reviewedAt)}):</strong>{" "}
-                          {sv.review.decision === "APPROVED" ? "Đã duyệt" : "Yêu cầu sửa"} — {sv.review.note || "Không có ghi chú"}
+                        <div className="mt-2 space-y-1.5 rounded border border-slate-200 bg-white px-2.5 py-2 text-slate-700">
+                          <div>
+                            <strong>Nghiệm thu ({sv.review.reviewerName} · {formatVnDateTime(sv.review.reviewedAt)}):</strong>{" "}
+                            {sv.review.decision === "APPROVED" ? "Đã duyệt" : "Yêu cầu sửa"} — {sv.review.note || "Không có ghi chú"}
+                          </div>
+                          {sv.review.feedbackFiles && sv.review.feedbackFiles.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                              <span className="text-[11px] font-semibold text-slate-500">Tệp feedback:</span>
+                              {sv.review.feedbackFiles.map((ff) => (
+                                <a
+                                  key={ff.id}
+                                  href={`/api/v1/files/${ff.id}/download`}
+                                  className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
+                                >
+                                  <FileDown className="h-3 w-3 text-amber-700" />
+                                  {ff.originalName} ({Math.max(1, Math.round(ff.sizeBytes / 1024))} KB)
+                                </a>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

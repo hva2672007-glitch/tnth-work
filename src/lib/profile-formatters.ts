@@ -162,7 +162,12 @@ export interface YouthAchievementDraft {
 export function formatYouthAchievement(d: YouthAchievementDraft): string {
   const decision = buildDecisionClause(d.docType, d.docNumber, d.issuer, d.issueDate);
   const yearText = d.schoolYear.trim() ? ` năm học ${d.schoolYear.trim()}` : "";
-  const levelText = d.level.trim() ? ` cấp ${d.level.trim()}` : "";
+  const cleanLevel = d.level.trim();
+  const levelText = cleanLevel
+    ? /^cấp\s+/i.test(cleanLevel)
+      ? ` ${cleanLevel}`
+      : ` cấp ${cleanLevel}`
+    : "";
 
   if (d.kind === "TITLE") {
     const titleName = d.content.trim();
@@ -209,12 +214,20 @@ export function formatAcademicAchievement(d: AcademicAchievementDraft): string {
 
   if (d.kind === "COMPETITION") {
     const prize = d.prize.trim() || "Khuyến khích";
+    const prizePhrase = /^(huy chương|bằng\s|giải\s|top\s|cúp\s|chứng nhận)/i.test(prize)
+      ? `Đạt ${prize}`
+      : `Đạt giải ${prize}`;
     const scope = d.scope.trim() ? ` (${d.scope.trim()})` : "";
     const field = d.field.trim() ? ` lĩnh vực ${d.field.trim()}` : "";
-    const level = d.level.trim() ? ` cấp ${d.level.trim()}` : "";
+    const cleanLevel = d.level.trim();
+    const level = cleanLevel
+      ? /^cấp\s+/i.test(cleanLevel)
+        ? ` ${cleanLevel}`
+        : ` cấp ${cleanLevel}`
+      : "";
     const year = d.schoolYear.trim() ? ` năm học ${d.schoolYear.trim()}` : "";
     const decision = buildDecisionClause(d.docType, d.docNumber, d.issuer, d.issueDate);
-    return `Đạt giải ${prize}${scope}${field} tại cuộc thi "${title}"${level}${year}${decision}`.trim();
+    return `${prizePhrase}${scope}${field} tại cuộc thi "${title}"${level}${year}${decision}`.trim();
   }
 
   if (d.kind === "JOURNAL") {

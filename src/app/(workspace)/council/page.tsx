@@ -686,7 +686,7 @@ function CouncilContent() {
 
                       <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3 text-xs">
                         <div className="font-bold text-blue-950">Đề xuất, kiến nghị của Tổ Thẩm tra – Giám sát (Bậc 02.01):</div>
-                        <p className="mt-1 whitespace-pre-line text-slate-800">{detail.inspectorProposal}</p>
+                        <p className="mt-1 whitespace-pre-line text-justify leading-relaxed text-slate-800">{detail.inspectorProposal}</p>
                       </div>
 
                       <div className="space-y-2">
@@ -731,7 +731,7 @@ function CouncilContent() {
                   {/* Nội dung Tài liệu trình HĐĐH */}
                   {detail.itemType === "GENERAL_DOCUMENT" && (
                     <div className="space-y-2 text-sm text-slate-700">
-                      {detail.description && <p className="whitespace-pre-line">{detail.description}</p>}
+                      {detail.description && <p className="whitespace-pre-line text-justify leading-relaxed">{detail.description}</p>}
                       {detail.links.length > 0 && (
                         <div className="flex flex-wrap gap-2">
                           {detail.links.map((l, i) => (
@@ -839,7 +839,7 @@ function CouncilContent() {
                                 {COUNCIL_OPINION_CHOICE_LABELS[op.choice]}
                               </div>
                             )}
-                            <p className="mt-1.5 whitespace-pre-line text-slate-700">{op.opinionText}</p>
+                            <p className="mt-1.5 whitespace-pre-line text-justify leading-relaxed text-slate-700">{op.opinionText}</p>
                           </div>
                         ))}
                       </div>
@@ -853,7 +853,7 @@ function CouncilContent() {
                         <CheckCircle2 className="h-4 w-4" />
                         Kết luận cuộc họp Hội đồng điều hành (Đã lưu trữ vĩnh viễn)
                       </div>
-                      <p className="mt-1.5 whitespace-pre-line text-sm text-slate-900">{detail.meetingConclusion}</p>
+                      <p className="mt-1.5 whitespace-pre-line text-justify text-sm leading-relaxed text-slate-900">{detail.meetingConclusion}</p>
                       <div className="mt-2 text-[11px] text-emerald-800">
                         Chốt bởi <strong>{detail.concludedByName}</strong> lúc {formatVnDateTime(detail.concludedAt)}
                       </div>

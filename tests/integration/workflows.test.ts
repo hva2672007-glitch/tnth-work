@@ -56,13 +56,20 @@ import {
   deleteTask,
   getMissionDetail,
   getMyWork,
+  listMissions,
   missionLifecycleAction,
+  moveMissionsToGroup,
   requestDeadlineExtension,
   resolveDeadlineExtension,
   updateMission,
   updateTask,
   updateTaskDependencies,
 } from "@/server/missions/workflow";
+import {
+  generateImportTemplateWorkbook,
+  importMissionsFromExcel,
+} from "@/server/missions/excel-import";
+import { getDashboardSummary } from "@/server/reports/dashboard";
 import {
   archiveCompletedMission,
   listArchiveDocuments,
@@ -1485,5 +1492,136 @@ describe("Integration End-to-End theo kịch bản mục 18.3", () => {
     const afterPublish = await getMissionDetail(head, draft.id);
     expect(afterPublish.status).toBe("ASSIGNED");
     expect(afterPublish.tasks[0].status).toBe("ASSIGNED");
+  });
+
+  it("Kịch bản 18: Avatar ở header, Chờ đăng tải không tính trễ hạn, file feedback khi trả sản phẩm, tách khối nhiệm vụ hàng loạt & nạp Excel", async () => {
+    // 1. Upload avatar & cập nhật profile -> loadActorByMemberId trả về avatarFileId để header hiển thị ảnh
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89,
+    ]);
+    const avtFile = await saveUploadedFile({
+      buffer: pngBytes,
+      originalName: "avatar-head.png",
+      purpose: "AVATAR",
+      uploaderId: head.memberId,
+    });
+    await updateMemberProfile(head, head.memberId, { avatarFileId: avtFile.id });
+    const reloadedHead = (await loadActorByMemberId(head.memberId))!;
+    expect(reloadedHead.avatarFileId).toBe(avtFile.id);
+
+    // 2. File feedback khi trả lại sản phẩm (REVISION_REQUIRED) + kiểm tra quyền tải file
+    const futureDue = new Date(Date.now() + 3600_000).toISOString();
+    const mFb = await createMission(head, {
+      groupId: groupAId,
+      title: "Nhiệm vụ kiểm thử feedback & chờ đăng tải",
+      description: "Kiểm tra đính kèm tệp nhận xét và loại trừ Chờ đăng tải khỏi trễ hạn",
+      ownerId: head.memberId,
+      deadline: futureDue,
+      completionMode: "TASKS_AND_PUBLICATIONS",
+      publicationChannels: [{ channelId: channelFbId, required: true, requiredCount: 1 }],
+      tasks: [
+        { tempKey: "fb1", title: "Bài viết cần góp ý", ownerTeamId: teamNdId, deadline: futureDue, assigneeIds: [memNd.memberId] },
+      ],
+    });
+
+    const dFb0 = await getMissionDetail(head, mFb.id);
+    const tFb = dFb0.tasks[0];
+    await assignmentAction(memNd, tFb.assignments[0].id, "accept", {});
+    const subV1 = await submitTaskProduct(memNd, tFb.id, { textContent: "Bản nháp lần 1" });
+
+    const fbPdf = await saveUploadedFile({
+      buffer: Buffer.from("%PDF-1.7\nNhan xet sua bai chi tiet"),
+      originalName: "nhan-xet-sua-bai.pdf",
+      purpose: "REVIEW_FEEDBACK",
+      uploaderId: leadNd.memberId,
+    });
+
+    await reviewSubmissionVersion(leadNd, subV1.versionId, "REVISION_REQUIRED", {
+      note: "Chỉnh lại bố cục theo file góp ý đính kèm",
+      feedbackFileIds: [fbPdf.id],
+    });
+
+    const dFb1 = await getMissionDetail(memNd, mFb.id);
+    const v1Review = dFb1.tasks[0].submissions[0].review;
+    expect(v1Review?.decision).toBe("REVISION_REQUIRED");
+    expect(v1Review?.feedbackFiles.map((f) => f.id)).toEqual([fbPdf.id]);
+
+    // Người thực hiện tải được file feedback, nhưng Bậc 06 (OBSERVER) bị chặn
+    const canDownload = await assertCanAccessFile(memNd, fbPdf.id);
+    expect(canDownload.id).toBe(fbPdf.id);
+    const obsRow = await query<{ id: string }>(`SELECT id FROM members WHERE role = 'OBSERVER' LIMIT 1`);
+    const obsActor = (await loadActorByMemberId(obsRow[0].id))!;
+    await expect(assertCanAccessFile(obsActor, fbPdf.id)).rejects.toMatchObject({
+      status: 403,
+      code: "FILE_ACCESS_DENIED",
+    });
+
+    // 3. Nộp lại & duyệt -> chuyển sang AWAITING_PUBLICATION, giả lập đã qua hạn vẫn KHÔNG tính là trễ hạn!
+    const subV2 = await submitTaskProduct(memNd, tFb.id, { textContent: "Bản hoàn thiện lần 2" });
+    await reviewSubmissionVersion(leadNd, subV2.versionId, "APPROVED", { note: "Đạt yêu cầu" });
+    await query(`UPDATE missions SET deadline_current = now() - interval '2 hours' WHERE id = $1`, [mFb.id]);
+
+    const dAwaitPub = await getMissionDetail(head, mFb.id);
+    expect(dAwaitPub.status).toBe("AWAITING_PUBLICATION");
+    expect(dAwaitPub.isOverdue).toBe(false);
+
+    const overdueList = await listMissions(head, { overdueOnly: true, limit: 100 });
+    expect(overdueList.some((m) => m.id === mFb.id)).toBe(false);
+    const allList = await listMissions(head, { search: "kiểm thử feedback", limit: 10 });
+    expect(allList.find((m) => m.id === mFb.id)?.isOverdue).toBe(false);
+
+    const dash = await getDashboardSummary(head);
+    expect(dash.missions.overdue).toBe(overdueList.length);
+
+    // 4. Tách / chuyển nhiều nhiệm vụ từ khối cũ sang khối mới tạo trực tiếp
+    const mSplit2 = await createMission(head, {
+      groupId: groupAId,
+      title: "Nhiệm vụ lẻ cần tách sang khối chuyên đề",
+      description: "Kiểm tra tách nhóm nhiệm vụ lẻ thành khối riêng",
+      ownerId: head.memberId,
+      deadline: new Date(Date.now() + 48 * 3600_000).toISOString(),
+      tasks: [
+        { tempKey: "sp1", title: "Đầu việc tách khối", ownerTeamId: teamNdId, deadline: new Date(Date.now() + 48 * 3600_000).toISOString(), assigneeIds: [memNd.memberId] },
+      ],
+    });
+
+    const moved = await moveMissionsToGroup(head, {
+      missionIds: [mFb.id, mSplit2.id],
+      newGroupName: "Khối Chuyên đề Độc lập 2026",
+    });
+    expect(moved.createdNewGroup).toBe(true);
+    expect(moved.movedCount).toBe(2);
+    expect(moved.groupName).toBe("Khối Chuyên đề Độc lập 2026");
+
+    const afterMove1 = await getMissionDetail(head, mFb.id);
+    const afterMove2 = await getMissionDetail(head, mSplit2.id);
+    expect(afterMove1.groupId).toBe(moved.groupId);
+    expect(afterMove2.groupId).toBe(moved.groupId);
+
+    // 5. Tải file Excel mẫu -> dryRun xem trước -> nạp chính thức vào DB (tự tạo khối mới)
+    const templateBuf = await generateImportTemplateWorkbook();
+    expect(templateBuf.length).toBeGreaterThan(1000);
+
+    const previewRes = await importMissionsFromExcel(head, templateBuf, { dryRun: true });
+    expect(previewRes.dryRun).toBe(true);
+    if (previewRes.dryRun) {
+      expect(previewRes.validCount).toBe(2);
+      expect(previewRes.errorCount).toBe(0);
+      expect(previewRes.newGroupNames).toContain("Chiến dịch Học sinh 3 tốt");
+    }
+
+    const importRes = await importMissionsFromExcel(head, templateBuf, { dryRun: false });
+    expect(importRes.dryRun).toBe(false);
+    if (!importRes.dryRun) {
+      expect(importRes.createdCount).toBe(2);
+      expect(importRes.groupsCreated).toBeGreaterThanOrEqual(1);
+    }
+
+    const importedList = await listMissions(head, { search: "Bộ ảnh truyền thông ngày 26/03", limit: 10 });
+    expect(importedList).toHaveLength(1);
+    expect(importedList[0].status).toBe("COMPLETED");
+    expect(importedList[0].isOverdue).toBe(false);
   });
 });

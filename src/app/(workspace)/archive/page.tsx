@@ -57,8 +57,7 @@ export default function ArchivePage() {
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newStamp, setNewStamp] = useState<ConfidentialityLevel>("NORMAL");
-  const [newLinkLabel, setNewLinkLabel] = useState("");
-  const [newLinkUrl, setNewLinkUrl] = useState("");
+  const [newLinks, setNewLinks] = useState<Array<{ label: string; url: string }>>([{ label: "", url: "" }]);
   const [uploadedFiles, setUploadedFiles] = useState<Array<{ id: string; originalName: string }>>([]);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -131,14 +130,15 @@ export default function ArchivePage() {
           title: newTitle.trim(),
           description: newDesc.trim(),
           securityStamp: newStamp,
-          links: newLinkUrl.trim() ? [{ label: newLinkLabel.trim() || "Tài liệu liên kết", url: newLinkUrl.trim() }] : [],
+          links: newLinks
+            .filter((l) => l.url.trim())
+            .map((l) => ({ label: l.label.trim() || "Tài liệu liên kết", url: l.url.trim() })),
           fileIds: uploadedFiles.map((f) => f.id),
         }),
       });
       setNewTitle("");
       setNewDesc("");
-      setNewLinkLabel("");
-      setNewLinkUrl("");
+      setNewLinks([{ label: "", url: "" }]);
       setUploadedFiles([]);
       setShowCreate(false);
       setNotice("Đã lưu tài liệu mới vào Kho lưu trữ nội bộ.");
@@ -247,35 +247,72 @@ export default function ArchivePage() {
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
               />
             </div>
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Nhãn liên kết (tuỳ chọn)</label>
-              <input
-                type="text"
-                value={newLinkLabel}
-                onChange={(e) => setNewLinkLabel(e.target.value)}
-                placeholder="VD: Google Drive / Docs"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-              />
-            </div>
-            <div className="min-w-0 sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Đường dẫn tài liệu (tuỳ chọn)</label>
-              <input
-                type="url"
-                value={newLinkUrl}
-                onChange={(e) => setNewLinkUrl(e.target.value)}
-                placeholder="https://..."
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-              />
+            <div className="min-w-0 sm:col-span-2 lg:col-span-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-700">Liên kết tài liệu đính kèm (tuỳ chọn — có thể thêm nhiều link)</label>
+                <button
+                  type="button"
+                  onClick={() => setNewLinks((prev) => [...prev, { label: "", url: "" }])}
+                  className="text-xs font-semibold text-blue-700 hover:underline"
+                >
+                  + Thêm liên kết
+                </button>
+              </div>
+              {newLinks.map((lnk, idx) => (
+                <div key={idx} className="grid gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={lnk.label}
+                    onChange={(e) =>
+                      setNewLinks((prev) => prev.map((it, i) => (i === idx ? { ...it, label: e.target.value } : it)))
+                    }
+                    placeholder="VD: Google Drive / Docs"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                  <div className="flex gap-1.5 sm:col-span-2">
+                    <input
+                      type="url"
+                      value={lnk.url}
+                      onChange={(e) =>
+                        setNewLinks((prev) => prev.map((it, i) => (i === idx ? { ...it, url: e.target.value } : it)))
+                      }
+                      placeholder="https://..."
+                      className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                    {newLinks.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setNewLinks((prev) => prev.filter((_, i) => i !== idx))}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-red-600 hover:bg-red-50"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-50">
                 <Upload className="h-3.5 w-3.5" />
-                {uploading ? "Đang tải lên..." : "Đính kèm tệp (PDF/Office/Ảnh)"}
-                <input type="file" multiple className="hidden" onChange={(e) => void handleUpload(e.target.files)} />
+                {uploading
+                  ? "Đang tải lên..."
+                  : `Chọn nhiều tệp (PDF/Office/Ảnh)${uploadedFiles.length > 0 ? ` — Đã chọn ${uploadedFiles.length}` : ""}`}
+                <input
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = e.target.files;
+                    void handleUpload(files);
+                    e.target.value = "";
+                  }}
+                />
               </label>
+              <span className="text-[11px] text-slate-500">(Giữ Ctrl/Shift để chọn cùng lúc nhiều file hoặc bấm thêm nhiều lượt)</span>
               {uploadedFiles.map((f) => (
                 <span key={f.id} className="inline-flex items-center gap-1 rounded bg-white px-2 py-1 text-xs text-slate-700 ring-1 ring-slate-200">
                   {f.originalName}
@@ -390,7 +427,7 @@ export default function ArchivePage() {
                   </div>
                   <h3 className="mt-1.5 text-sm font-bold text-slate-900">{doc.title}</h3>
                   {doc.description && (
-                    <p className="mt-1 whitespace-pre-line text-xs text-slate-600">{doc.description}</p>
+                    <p className="mt-1 whitespace-pre-line text-justify text-xs leading-relaxed text-slate-600">{doc.description}</p>
                   )}
                   <div className="mt-2 text-[11px] text-slate-400">
                     Lưu bởi <strong>{doc.creatorName}</strong> · {formatVnDateTime(doc.archivedAt)}

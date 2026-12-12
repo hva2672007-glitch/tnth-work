@@ -36,6 +36,7 @@ export interface SessionActor {
   role: MemberRole;
   accessEnabled: boolean;
   activityStatus: "ACTIVE" | "ON_LEAVE" | "INACTIVE";
+  avatarFileId?: string | null;
   leadTeamIds: string[];
   teamIds: string[];
   memberships: { teamId: string; teamCode: string; teamName: string; isPrimary: boolean; teamTitle: string }[];
@@ -429,10 +430,19 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               {actor.role !== "OBSERVER" && (
                 <Link
                   href={`/members/${actor.memberId}`}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-700"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-blue-100 text-xs font-bold text-blue-700 ring-1 ring-slate-200"
                   title={actor.displayName}
                 >
-                  {actor.displayName.split(" ").slice(-1)[0]?.[0] ?? "U"}
+                  {actor.avatarFileId ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={`/api/v1/files/${actor.avatarFileId}/download?inline=1`}
+                      alt={actor.displayName}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    actor.displayName.split(" ").slice(-1)[0]?.[0] ?? "U"
+                  )}
                 </Link>
               )}
             </div>

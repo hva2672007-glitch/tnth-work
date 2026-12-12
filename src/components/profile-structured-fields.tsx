@@ -61,67 +61,73 @@ export function EducationTimelineField({
       <div className="space-y-2.5">
         {items.map((item, idx) => {
           const preview = formatEducationPreview(item);
+          if (disabled) {
+            if (!preview) return null;
+            return (
+              <div
+                key={idx}
+                className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-xs text-slate-900"
+              >
+                <Flag className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
+                <p className="flex-1 text-justify font-medium leading-relaxed text-slate-900">{preview}</p>
+              </div>
+            );
+          }
           return (
             <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-800">
                   <Flag className="h-3.5 w-3.5" /> Giai đoạn {idx + 1}
                 </span>
-                {!disabled && (
-                  <button
-                    type="button"
-                    onClick={() => removeAt(idx)}
-                    title="Xóa giai đoạn này"
-                    className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => removeAt(idx)}
+                  title="Xóa giai đoạn này"
+                  className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
               </div>
 
               <div className="grid gap-2.5 sm:grid-cols-12">
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">Từ năm</label>
                   <input
-                    disabled={disabled}
                     type="text"
                     value={item.fromYear}
                     onChange={(e) => updateAt(idx, { fromYear: e.target.value })}
                     placeholder="2021"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                   />
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">Đến năm</label>
                   <input
-                    disabled={disabled}
                     type="text"
                     value={item.toYear}
                     onChange={(e) => updateAt(idx, { toYear: e.target.value })}
                     placeholder="2025 / nay"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                   />
                 </div>
                 <div className="sm:col-span-5">
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">Nơi học tập, công tác</label>
                   <input
-                    disabled={disabled}
                     type="text"
                     value={item.place}
                     onChange={(e) => updateAt(idx, { place: e.target.value })}
                     placeholder="VD: ĐH Ngoại thương / Trung ương Đoàn"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                   />
                 </div>
                 <div className="sm:col-span-3">
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">Ngành / Chức vụ (tuỳ chọn)</label>
                   <input
-                    disabled={disabled}
                     type="text"
                     value={item.detail}
                     onChange={(e) => updateAt(idx, { detail: e.target.value })}
                     placeholder="VD: Truyền thông / CTV"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                   />
                 </div>
               </div>
@@ -199,46 +205,73 @@ export function SocialLinksField({
         </div>
       )}
 
-      <div className="space-y-2">
-        {items.map((item, idx) => (
-          <div key={idx} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-2.5">
-            <div className="flex items-center gap-1.5">
-              <Globe className="h-3.5 w-3.5 shrink-0 text-blue-600" />
-              <select
-                disabled={disabled}
-                value={item.platform}
-                onChange={(e) => updateAt(idx, { platform: e.target.value })}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 disabled:bg-slate-100"
-              >
-                {SOCIAL_PLATFORMS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
+      {disabled ? (
+        <div className="flex flex-wrap gap-2">
+          {items
+            .filter((it) => it.handle.trim())
+            .map((item, idx) => {
+              const label = item.platform === "Khác" ? item.customPlatform.trim() || "Khác" : item.platform;
+              const isUrl = /^https?:\/\//i.test(item.handle.trim());
+              return (
+                <span
+                  key={idx}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-800"
+                >
+                  <Globe className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                  <strong className="font-semibold">{label}:</strong>
+                  {isUrl ? (
+                    <a
+                      href={item.handle.trim()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-blue-700 hover:underline break-all"
+                    >
+                      {item.handle.trim()}
+                    </a>
+                  ) : (
+                    <span>{item.handle.trim()}</span>
+                  )}
+                </span>
+              );
+            })}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {items.map((item, idx) => (
+            <div key={idx} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-2.5">
+              <div className="flex items-center gap-1.5">
+                <Globe className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                <select
+                  value={item.platform}
+                  onChange={(e) => updateAt(idx, { platform: e.target.value })}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+                >
+                  {SOCIAL_PLATFORMS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            {item.platform === "Khác" && (
+              {item.platform === "Khác" && (
+                <input
+                  type="text"
+                  value={item.customPlatform}
+                  onChange={(e) => updateAt(idx, { customPlatform: e.target.value })}
+                  placeholder="Tên nền tảng..."
+                  className="w-36 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              )}
+
               <input
-                disabled={disabled}
                 type="text"
-                value={item.customPlatform}
-                onChange={(e) => updateAt(idx, { customPlatform: e.target.value })}
-                placeholder="Tên nền tảng..."
-                className="w-36 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100"
+                value={item.handle}
+                onChange={(e) => updateAt(idx, { handle: e.target.value })}
+                placeholder={SOCIAL_PLACEHOLDERS[item.platform] ?? SOCIAL_PLACEHOLDERS.Khác}
+                className="min-w-0 w-full flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs sm:min-w-[200px] sm:w-auto"
               />
-            )}
 
-            <input
-              disabled={disabled}
-              type="text"
-              value={item.handle}
-              onChange={(e) => updateAt(idx, { handle: e.target.value })}
-              placeholder={SOCIAL_PLACEHOLDERS[item.platform] ?? SOCIAL_PLACEHOLDERS.Khác}
-              className="min-w-0 w-full flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs disabled:bg-slate-100 sm:min-w-[200px] sm:w-auto"
-            />
-
-            {!disabled && (
               <button
                 type="button"
                 onClick={() => removeAt(idx)}
@@ -247,10 +280,10 @@ export function SocialLinksField({
               >
                 <Trash2 className="h-4 w-4" />
               </button>
-            )}
-          </div>
-        ))}
-      </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {!disabled && (
         <button
@@ -268,6 +301,55 @@ export function SocialLinksField({
 /* -------------------------------------------------------------------------- */
 /* 3. Thành tích công tác Đoàn và phong trào thanh thiếu nhi (theo cú pháp)   */
 /* -------------------------------------------------------------------------- */
+const ACHIEVEMENT_LEVEL_OPTIONS = [
+  "Lớp / Chi đoàn",
+  "Khoa / Viện / Liên chi",
+  "Trường",
+  "Xã, Phường",
+  "Quận, Huyện / TP thuộc tỉnh",
+  "Cụm / Liên trường / Khu vực",
+  "Tỉnh, Thành phố",
+  "Bộ / Ngành / Trung ương",
+  "Trung ương",
+  "Quốc gia",
+  "Quốc tế",
+  "Khác",
+] as const;
+
+const COMPETITION_PRIZE_OPTIONS = [
+  "Đặc biệt",
+  "Nhất",
+  "Nhì",
+  "Ba",
+  "Tư",
+  "Khuyến khích",
+  "Triển vọng",
+  "Huy chương Vàng",
+  "Huy chương Bạc",
+  "Huy chương Đồng",
+  "Bằng danh dự",
+  "Giải chuyên đề / Giải phụ",
+  "Top 10 / Chung kết",
+  "Khác",
+] as const;
+
+const COMPETITION_SCOPE_OPTIONS = [
+  "Cá nhân",
+  "Tập thể",
+  "Đồng đội",
+  "Nhóm tác giả",
+  "Khác",
+] as const;
+
+const DOC_TYPE_OPTIONS = [
+  "Giấy chứng nhận",
+  "Quyết định",
+  "Bằng khen",
+  "Giấy khen",
+  "Chứng chỉ",
+  "Khác",
+] as const;
+
 const INITIAL_YOUTH_DRAFT: YouthAchievementDraft = {
   kind: "COMMENDATION",
   awardType: "Giấy khen",
@@ -291,12 +373,14 @@ export function YouthAchievementsField({
 }) {
   const [showBuilder, setShowBuilder] = useState(false);
   const [draft, setDraft] = useState<YouthAchievementDraft>(INITIAL_YOUTH_DRAFT);
+  const [youthLevelMode, setYouthLevelMode] = useState<string>("Trường");
   const preview = formatYouthAchievement(draft);
 
   const addFormatted = () => {
     if (!preview) return;
     onChange([...items, preview]);
     setDraft(INITIAL_YOUTH_DRAFT);
+    setYouthLevelMode("Trường");
     setShowBuilder(false);
   };
 
@@ -336,7 +420,7 @@ export function YouthAchievementsField({
                 {idx + 1}
               </span>
               {disabled ? (
-                <p className="flex-1 py-0.5 text-slate-800">{text}</p>
+                <p className="flex-1 py-0.5 text-justify leading-relaxed text-slate-800">{text}</p>
               ) : (
                 <textarea
                   rows={2}
@@ -445,16 +529,29 @@ export function YouthAchievementsField({
             />
             <span className="text-slate-700">cấp</span>
             <select
-              value={draft.level}
-              onChange={(e) => setDraft({ ...draft, level: e.target.value })}
+              value={youthLevelMode}
+              onChange={(e) => {
+                const v = e.target.value;
+                setYouthLevelMode(v);
+                setDraft({ ...draft, level: v === "Khác" ? "" : v });
+              }}
               className="rounded-md border border-slate-300 px-2 py-1 text-xs"
             >
-              <option value="Trường">Trường</option>
-              <option value="Xã, Phường">Xã, Phường</option>
-              <option value="Quận, Huyện">Quận, Huyện</option>
-              <option value="Tỉnh, Thành phố">Tỉnh, Thành phố</option>
-              <option value="Trung ương">Trung ương</option>
+              {ACHIEVEMENT_LEVEL_OPTIONS.map((lvl) => (
+                <option key={lvl} value={lvl}>
+                  {lvl === "Khác" ? "Khác (tự nhập)" : lvl}
+                </option>
+              ))}
             </select>
+            {youthLevelMode === "Khác" && (
+              <input
+                type="text"
+                value={draft.level}
+                onChange={(e) => setDraft({ ...draft, level: e.target.value })}
+                placeholder="Nhập cấp cụ thể..."
+                className="w-36 rounded-md border border-blue-300 px-2 py-1 text-xs"
+              />
+            )}
 
             <span className="text-slate-500">(</span>
             <select
@@ -584,6 +681,10 @@ export function AcademicAchievementsField({
 }) {
   const [showBuilder, setShowBuilder] = useState(false);
   const [draft, setDraft] = useState<AcademicAchievementDraft>(INITIAL_ACADEMIC_DRAFT);
+  const [prizeMode, setPrizeMode] = useState<string>("Nhì");
+  const [scopeMode, setScopeMode] = useState<string>("Cá nhân");
+  const [levelMode, setLevelMode] = useState<string>("Tỉnh, Thành phố");
+  const [docTypeMode, setDocTypeMode] = useState<string>("Giấy chứng nhận");
   const preview = formatAcademicAchievement(draft);
   const activeMeta = ACADEMIC_TEMPLATE_OPTIONS.find((o) => o.key === draft.kind) ?? ACADEMIC_TEMPLATE_OPTIONS[0];
 
@@ -591,6 +692,10 @@ export function AcademicAchievementsField({
     if (!preview) return;
     onChange([...items, preview]);
     setDraft({ ...INITIAL_ACADEMIC_DRAFT, kind: draft.kind });
+    setPrizeMode("Nhì");
+    setScopeMode("Cá nhân");
+    setLevelMode("Tỉnh, Thành phố");
+    setDocTypeMode("Giấy chứng nhận");
     setShowBuilder(false);
   };
 
@@ -629,7 +734,7 @@ export function AcademicAchievementsField({
                 {idx + 1}
               </span>
               {disabled ? (
-                <p className="flex-1 py-0.5 text-slate-800">{text}</p>
+                <p className="flex-1 py-0.5 text-justify leading-relaxed text-slate-800">{text}</p>
               ) : (
                 <textarea
                   rows={2}
@@ -691,26 +796,55 @@ export function AcademicAchievementsField({
           {/* 1. Giải thưởng cuộc thi học thuật */}
           {draft.kind === "COMPETITION" && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-3">
-              <span className="font-medium text-slate-700">Đạt giải</span>
+              <span className="font-medium text-slate-700">Thành tích</span>
               <select
-                value={draft.prize}
-                onChange={(e) => setDraft({ ...draft, prize: e.target.value })}
+                value={prizeMode}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setPrizeMode(v);
+                  setDraft({ ...draft, prize: v === "Khác" ? "" : v });
+                }}
                 className="rounded-md border border-slate-300 px-2 py-1 text-xs"
               >
-                <option value="Đặc biệt">Đặc biệt</option>
-                <option value="Nhất">Nhất</option>
-                <option value="Nhì">Nhì</option>
-                <option value="Ba">Ba</option>
-                <option value="Khuyến khích">Khuyến khích</option>
+                {COMPETITION_PRIZE_OPTIONS.map((p) => (
+                  <option key={p} value={p}>
+                    {p === "Khác" ? "Khác (tự nhập)" : p}
+                  </option>
+                ))}
               </select>
+              {prizeMode === "Khác" && (
+                <input
+                  type="text"
+                  value={draft.prize}
+                  onChange={(e) => setDraft({ ...draft, prize: e.target.value })}
+                  placeholder="VD: Giải Ấn tượng / Top 5..."
+                  className="w-40 rounded-md border border-indigo-300 px-2 py-1 text-xs"
+                />
+              )}
               <select
-                value={draft.scope}
-                onChange={(e) => setDraft({ ...draft, scope: e.target.value })}
+                value={scopeMode}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setScopeMode(v);
+                  setDraft({ ...draft, scope: v === "Khác" ? "" : v });
+                }}
                 className="rounded-md border border-slate-300 px-2 py-1 text-xs"
               >
-                <option value="Cá nhân">Cá nhân</option>
-                <option value="Tập thể">Tập thể</option>
+                {COMPETITION_SCOPE_OPTIONS.map((s) => (
+                  <option key={s} value={s}>
+                    {s === "Khác" ? "Khác (tự nhập)" : s}
+                  </option>
+                ))}
               </select>
+              {scopeMode === "Khác" && (
+                <input
+                  type="text"
+                  value={draft.scope}
+                  onChange={(e) => setDraft({ ...draft, scope: e.target.value })}
+                  placeholder="Hình thức..."
+                  className="w-28 rounded-md border border-indigo-300 px-2 py-1 text-xs"
+                />
+              )}
               <span className="text-slate-700">lĩnh vực</span>
               <input
                 type="text"
@@ -729,16 +863,29 @@ export function AcademicAchievementsField({
               />
               <span className="text-slate-700">cấp</span>
               <select
-                value={draft.level}
-                onChange={(e) => setDraft({ ...draft, level: e.target.value })}
+                value={levelMode}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setLevelMode(v);
+                  setDraft({ ...draft, level: v === "Khác" ? "" : v });
+                }}
                 className="rounded-md border border-slate-300 px-2 py-1 text-xs"
               >
-                <option value="Trường">Trường</option>
-                <option value="Quận, Huyện">Quận, Huyện</option>
-                <option value="Tỉnh, Thành phố">Tỉnh, Thành phố</option>
-                <option value="Quốc gia">Quốc gia</option>
-                <option value="Quốc tế">Quốc tế</option>
+                {ACHIEVEMENT_LEVEL_OPTIONS.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl === "Khác" ? "Khác (tự nhập)" : lvl}
+                  </option>
+                ))}
               </select>
+              {levelMode === "Khác" && (
+                <input
+                  type="text"
+                  value={draft.level}
+                  onChange={(e) => setDraft({ ...draft, level: e.target.value })}
+                  placeholder="Nhập cấp cụ thể..."
+                  className="w-36 rounded-md border border-indigo-300 px-2 py-1 text-xs"
+                />
+              )}
               <span className="text-slate-700">năm học</span>
               <input
                 type="text"
@@ -749,13 +896,29 @@ export function AcademicAchievementsField({
               />
               <span className="text-slate-500">(</span>
               <select
-                value={draft.docType}
-                onChange={(e) => setDraft({ ...draft, docType: e.target.value })}
+                value={docTypeMode}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setDocTypeMode(v);
+                  setDraft({ ...draft, docType: v === "Khác" ? "" : v });
+                }}
                 className="rounded-md border border-slate-300 px-2 py-1 text-xs"
               >
-                <option value="Giấy chứng nhận">Giấy chứng nhận</option>
-                <option value="Quyết định">Quyết định</option>
+                {DOC_TYPE_OPTIONS.map((dt) => (
+                  <option key={dt} value={dt}>
+                    {dt === "Khác" ? "Khác (tự nhập)" : dt}
+                  </option>
+                ))}
               </select>
+              {docTypeMode === "Khác" && (
+                <input
+                  type="text"
+                  value={draft.docType}
+                  onChange={(e) => setDraft({ ...draft, docType: e.target.value })}
+                  placeholder="Loại văn bản..."
+                  className="w-32 rounded-md border border-indigo-300 px-2 py-1 text-xs"
+                />
+              )}
               <span className="text-slate-700">số</span>
               <input
                 type="text"

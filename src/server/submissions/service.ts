@@ -269,7 +269,7 @@ export async function reviewSubmissionVersion(
   actor: AuthActor,
   versionId: string,
   decision: "APPROVED" | "REVISION_REQUIRED",
-  input: { note?: string; overrideReason?: string; confirmedContributorIds?: string[] },
+  input: { note?: string; overrideReason?: string; confirmedContributorIds?: string[]; feedbackFileIds?: string[] },
   requestId?: string,
 ) {
   if (decision === "REVISION_REQUIRED" && !input.note?.trim()) {
@@ -328,14 +328,33 @@ export async function reviewSubmissionVersion(
     const isDefaultTeamReviewer = actor.leadTeamIds.includes(v.owner_team_id) || v.reviewer_id === actor.memberId;
     const overrideReason = !isDefaultTeamReviewer ? (input.overrideReason?.trim() || "Duyệt thay theo thẩm quyền Ban Biên tập") : null;
 
+    // Xác thực danh sách tệp feedback đính kèm (tùy chọn)
+    const cleanFeedbackFileIds = [...new Set((input.feedbackFileIds ?? []).filter(Boolean))];
+    if (cleanFeedbackFileIds.length > 0) {
+      const fCheck = await tx.query<{ id: string }>(
+        `SELECT id FROM files WHERE id = ANY($1::uuid[]) AND state = 'ACTIVE'`,
+        [cleanFeedbackFileIds],
+      );
+      if (fCheck.rows.length !== cleanFeedbackFileIds.length) {
+        throw new AppError(400, "INVALID_FEEDBACK_FILE", "Một số tệp feedback đính kèm không hợp lệ.");
+      }
+    }
+
     // Ghi review (unique constraint trên submission_version_id chống double review do race condition)
     const revIns = await tx.query<{ id: string; reviewed_at: Date }>(
-      `INSERT INTO reviews (submission_version_id, reviewer_id, decision, note, override_reason)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO reviews (submission_version_id, reviewer_id, decision, note, override_reason, feedback_file_ids)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb)
        RETURNING id, reviewed_at`,
-      [versionId, actor.memberId, decision, (input.note ?? "").trim(), overrideReason],
+      [versionId, actor.memberId, decision, (input.note ?? "").trim(), overrideReason, JSON.stringify(cleanFeedbackFileIds)],
     );
     const reviewedAtIso = new Date(revIns.rows[0].reviewed_at).toISOString();
+
+    for (const fid of cleanFeedbackFileIds) {
+      await tx.query(
+        `INSERT INTO file_links (file_id, task_id) VALUES ($1, $2)`,
+        [fid, v.task_id],
+      );
+    }
 
     await tx.query(`UPDATE submission_versions SET state = $1 WHERE id = $2`, [decision, versionId]);
 

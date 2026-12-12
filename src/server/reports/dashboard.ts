@@ -120,7 +120,7 @@ export async function getDashboardSummary(
     else if (m.status === "ON_HOLD") missionCounts.onHold++;
     else if (m.status === "CANCELLED") missionCounts.cancelled++;
 
-    if (!["DRAFT", "COMPLETED", "CANCELLED"].includes(m.status) && new Date(m.deadline_current).getTime() < now) {
+    if (!["DRAFT", "COMPLETED", "CANCELLED", "AWAITING_PUBLICATION"].includes(m.status) && new Date(m.deadline_current).getTime() < now) {
       missionCounts.overdue++;
     }
   }

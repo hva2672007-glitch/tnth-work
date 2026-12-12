@@ -29,6 +29,7 @@ export interface AuthActor {
   activityStatus: ActivityStatus;
   identityCheckedAt: string;
   roleVersion: number;
+  avatarFileId?: string | null;
   memberships: TeamMembershipInfo[];
   leadTeamIds: string[];
   teamIds: string[];
@@ -93,11 +94,14 @@ export async function loadActorByMemberId(memberId: string): Promise<AuthActor |
     identity_checked_at: Date;
     role_version: number;
     archived_at: Date | null;
+    avatar_file_id: string | null;
   }>(
-    `SELECT id, member_code, provider, external_account_id, username, display_name, role,
-            access_enabled, activity_status, identity_checked_at, role_version, archived_at
-     FROM members
-     WHERE id = $1`,
+    `SELECT m.id, m.member_code, m.provider, m.external_account_id, m.username, m.display_name, m.role,
+            m.access_enabled, m.activity_status, m.identity_checked_at, m.role_version, m.archived_at,
+            mp.avatar_file_id
+     FROM members m
+     LEFT JOIN member_profiles mp ON mp.member_id = m.id
+     WHERE m.id = $1`,
     [memberId],
   );
   if (!row || row.archived_at) return null;
@@ -137,6 +141,7 @@ export async function loadActorByMemberId(memberId: string): Promise<AuthActor |
     activityStatus: row.activity_status,
     identityCheckedAt: new Date(row.identity_checked_at).toISOString(),
     roleVersion: row.role_version,
+    avatarFileId: row.avatar_file_id ?? null,
     memberships: mapped,
     leadTeamIds: mapped
       .filter((m) => m.teamTitle === "LEADER" || m.teamTitle === "DEPUTY_LEADER")

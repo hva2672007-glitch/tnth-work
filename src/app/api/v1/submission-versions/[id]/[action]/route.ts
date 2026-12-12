@@ -12,6 +12,7 @@ const ReviewSchema = z.object({
   note: z.string().max(2000).optional(),
   overrideReason: z.string().max(500).optional(),
   confirmedContributorIds: z.array(z.string().uuid()).optional(),
+  feedbackFileIds: z.array(z.string().uuid()).max(10).optional(),
 });
 
 export async function POST(

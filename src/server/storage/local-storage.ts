@@ -21,7 +21,8 @@ export type FilePurpose =
   | "MEETING_ATTACHMENT"
   | "MEETING_MINUTES"
   | "DOCUMENT_ARCHIVE"
-  | "CHAT_ATTACHMENT";
+  | "CHAT_ATTACHMENT"
+  | "REVIEW_FEEDBACK";
 
 export interface StorageAdapter {
   open(storageKey: string): Promise<{ stream: ReadStream; sizeBytes: number }>;

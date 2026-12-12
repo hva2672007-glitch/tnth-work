@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, ArrowRightLeft, Save, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, Pencil, Save, Upload, X } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { useAuth } from "@/components/app-shell";
 import { RoleBadge, StatusBadge } from "@/components/badges";
@@ -84,10 +84,11 @@ interface MemberDetailData {
 
 export default function MemberDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { capabilities } = useAuth();
+  const { actor, capabilities, refreshAuth } = useAuth();
   const [data, setData] = useState<MemberDetailData | null>(null);
   const [allTeams, setAllTeams] = useState<TeamOptionLite[]>([]);
   const [showTeamsModal, setShowTeamsModal] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -208,12 +209,25 @@ export default function MemberDetailPage() {
   const handleAvatarUpload = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
+    setNotice(null);
     try {
       const form = new FormData();
       form.append("purpose", "AVATAR");
       form.append("file", file);
       const res = await apiFetch<{ files: Array<{ id: string }> }>("/api/v1/files", { method: "POST", body: form });
-      if (res.files[0]) setAvatarFileId(res.files[0].id);
+      if (res.files[0]) {
+        const newFileId = res.files[0].id;
+        setAvatarFileId(newFileId);
+        // Lưu ảnh đại diện ngay vào hồ sơ & cập nhật ảnh góc trên thanh header
+        await apiFetch<MemberDetailData>(`/api/v1/members/${id}/profile`, {
+          method: "PATCH",
+          body: JSON.stringify({ avatarFileId: newFileId }),
+        });
+        if (actor?.memberId === id) {
+          await refreshAuth();
+        }
+        setNotice("Đã cập nhật ảnh đại diện cá nhân.");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Tải ảnh đại diện thất bại.");
     }
@@ -266,6 +280,10 @@ export default function MemberDetailPage() {
         }),
       });
       applyLoadedMember(updated);
+      setIsEditing(false);
+      if (actor?.memberId === id) {
+        await refreshAuth();
+      }
       setNotice("Đã lưu cập nhật hồ sơ thành viên.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Lưu hồ sơ thất bại.");
@@ -294,6 +312,7 @@ export default function MemberDetailPage() {
   if (!data) return <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">{error}</div>;
 
   const canEdit = data.permissions.canEdit;
+  const readOnly = !canEdit || !isEditing;
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -314,14 +333,38 @@ export default function MemberDetailPage() {
         </div>
 
         {canEdit && (
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handleSave()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-          >
-            <Save className="h-4 w-4" /> {saving ? "Đang lưu..." : "Lưu hồ sơ"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {!isEditing ? (
+              <button
+                type="button"
+                onClick={() => setIsEditing(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+              >
+                <Pencil className="h-4 w-4" /> Chỉnh sửa hồ sơ
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    applyLoadedMember(data);
+                    setIsEditing(false);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <X className="h-4 w-4" /> Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSave()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  <Save className="h-4 w-4" /> {saving ? "Đang lưu..." : "Lưu hồ sơ"}
+                </button>
+              </>
+            )}
+          </div>
         )}
       </div>
 
@@ -405,35 +448,35 @@ export default function MemberDetailPage() {
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-700">Họ và tên *</label>
-          <input disabled={!canEdit} value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
+          <input disabled={readOnly} value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-700">Ngày tháng năm sinh</label>
-          <input disabled={!canEdit} type="date" value={dob} onChange={(e) => setDob(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
+          <input disabled={readOnly} type="date" value={dob} onChange={(e) => setDob(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-700">Nơi sinh</label>
-          <input disabled={!canEdit} value={birthplace} onChange={(e) => setBirthplace(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
+          <input disabled={readOnly} value={birthplace} onChange={(e) => setBirthplace(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-700">Quê quán</label>
-          <input disabled={!canEdit} value={hometown} onChange={(e) => setHometown(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
+          <input disabled={readOnly} value={hometown} onChange={(e) => setHometown(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-700">Email liên hệ</label>
-          <input disabled={!canEdit} type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
+          <input disabled={readOnly} type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-700">Số điện thoại</label>
-          <input disabled={!canEdit} value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
+          <input disabled={readOnly} value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-700">Đơn vị học tập / công tác hiện tại</label>
-          <input disabled={!canEdit} value={currentOrg} onChange={(e) => setCurrentOrg(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
+          <input disabled={readOnly} value={currentOrg} onChange={(e) => setCurrentOrg(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-700">Ngày bắt đầu công tác tại Ban</label>
-          <input disabled={!canEdit} type="date" value={joinedOn} onChange={(e) => setJoinedOn(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
+          <input disabled={readOnly} type="date" value={joinedOn} onChange={(e) => setJoinedOn(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
         </div>
 
         {/* Thông tin Đoàn viên, Đảng viên & Chức vụ Đoàn - Hội - Đội */}
@@ -444,7 +487,7 @@ export default function MemberDetailPage() {
           <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
             <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
               <input
-                disabled={!canEdit}
+                disabled={readOnly}
                 type="checkbox"
                 checked={isUnionMember}
                 onChange={(e) => setIsUnionMember(e.target.checked)}
@@ -455,7 +498,7 @@ export default function MemberDetailPage() {
               <div>
                 <label className="mb-1 block text-xs text-slate-600">Ngày vào Đoàn</label>
                 <input
-                  disabled={!canEdit}
+                  disabled={readOnly}
                   type="date"
                   value={unionJoinedOn}
                   onChange={(e) => setUnionJoinedOn(e.target.value)}
@@ -468,7 +511,7 @@ export default function MemberDetailPage() {
           <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
             <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
               <input
-                disabled={!canEdit}
+                disabled={readOnly}
                 type="checkbox"
                 checked={isPartyMember}
                 onChange={(e) => setIsPartyMember(e.target.checked)}
@@ -480,7 +523,7 @@ export default function MemberDetailPage() {
                 <div>
                   <label className="mb-1 block text-xs text-slate-600">Ngày vào Đảng (dự bị)</label>
                   <input
-                    disabled={!canEdit}
+                    disabled={readOnly}
                     type="date"
                     value={partyProbationaryOn}
                     onChange={(e) => setPartyProbationaryOn(e.target.value)}
@@ -490,7 +533,7 @@ export default function MemberDetailPage() {
                 <div>
                   <label className="mb-1 block text-xs text-slate-600">Ngày vào Đảng (chính thức)</label>
                   <input
-                    disabled={!canEdit}
+                    disabled={readOnly}
                     type="date"
                     value={partyOfficialOn}
                     onChange={(e) => setPartyOfficialOn(e.target.value)}
@@ -504,7 +547,7 @@ export default function MemberDetailPage() {
           <div className="sm:col-span-2">
             <label className="mb-1 block text-xs font-semibold text-slate-700">Chức vụ Đoàn – Hội – Đội hiện nay</label>
             <input
-              disabled={!canEdit}
+              disabled={readOnly}
               value={youthUnionPosition}
               onChange={(e) => setYouthUnionPosition(e.target.value)}
               placeholder="VD: Ủy viên Ban Chấp hành Đoàn trường, Chủ tịch Hội Sinh viên trường..."
@@ -514,7 +557,7 @@ export default function MemberDetailPage() {
         </div>
 
         <div className="border-t border-slate-100 pt-4 sm:col-span-2">
-          <SocialLinksField items={socialEntries} onChange={setSocialEntries} disabled={!canEdit} />
+          <SocialLinksField items={socialEntries} onChange={setSocialEntries} disabled={readOnly} />
         </div>
       </section>
 
@@ -532,22 +575,32 @@ export default function MemberDetailPage() {
         onItCertificatesChange={setItCertificates}
         trainingCertificates={trainingCertificates}
         onTrainingCertificatesChange={setTrainingCertificates}
-        disabled={!canEdit}
+        disabled={readOnly}
       />
 
       {/* Quá trình học tập, công tác (dạng từng giai đoạn) */}
       <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <EducationTimelineField items={educationEntries} onChange={setEducationEntries} disabled={!canEdit} />
+        <EducationTimelineField items={educationEntries} onChange={setEducationEntries} disabled={readOnly} />
       </section>
 
       {/* Thành tích học tập / NCKH & Thành tích công tác Đoàn (theo mẫu cú pháp chuẩn) */}
       <section className="space-y-6 rounded-xl border border-slate-200 bg-white p-5">
-        <AcademicAchievementsField items={academicItems} onChange={setAcademicItems} disabled={!canEdit} />
+        <AcademicAchievementsField items={academicItems} onChange={setAcademicItems} disabled={readOnly} />
         <div className="border-t border-slate-100 pt-5">
-          <YouthAchievementsField items={youthItems} onChange={setYouthItems} disabled={!canEdit} />
+          <YouthAchievementsField items={youthItems} onChange={setYouthItems} disabled={readOnly} />
         </div>
-        {canEdit && (
-          <div className="flex justify-end border-t border-slate-100 pt-4">
+        {canEdit && isEditing && (
+          <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                applyLoadedMember(data);
+                setIsEditing(false);
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Hủy
+            </button>
             <button
               type="button"
               disabled={saving}

@@ -931,7 +931,7 @@ export async function listMissions(
     where.push(`(lower(m.title) LIKE $${params.length} OR lower(m.code) LIKE $${params.length})`);
   }
   if (filters?.overdueOnly) {
-    where.push(`m.status NOT IN ('DRAFT', 'COMPLETED', 'CANCELLED') AND m.deadline_current < now()`);
+    where.push(`m.status NOT IN ('DRAFT', 'COMPLETED', 'CANCELLED', 'AWAITING_PUBLICATION') AND m.deadline_current < now()`);
   }
 
   const limit = Math.min(100, Math.max(1, filters?.limit ?? 50));
@@ -999,7 +999,7 @@ export async function listMissions(
     directiveAuthorities: Array.isArray(r.directive_authorities) ? (r.directive_authorities as string[]) : [],
     deadlineOriginal: new Date(r.deadline_original).toISOString(),
     deadlineCurrent: new Date(r.deadline_current).toISOString(),
-    isOverdue: !["DRAFT", "COMPLETED", "CANCELLED"].includes(r.status) && new Date(r.deadline_current).getTime() < now,
+    isOverdue: !["DRAFT", "COMPLETED", "CANCELLED", "AWAITING_PUBLICATION"].includes(r.status) && new Date(r.deadline_current).getTime() < now,
     completionMode: r.completion_mode,
     ownerId: observer ? "" : r.owner_id,
     ownerName: observer ? "Ban Biên tập TNTH" : r.owner_name,
@@ -1202,6 +1202,7 @@ export async function getMissionDetail(actor: AuthActor, missionId: string) {
           review_id: string | null;
           review_decision: string | null;
           review_note: string | null;
+          review_feedback_file_ids: unknown;
           reviewer_name: string | null;
           reviewed_at: Date | null;
         }>(
@@ -1209,6 +1210,7 @@ export async function getMissionDetail(actor: AuthActor, missionId: string) {
                   sv.id AS version_id, sv.version_no, sv.submission_type, sv.note, sv.text_content,
                   sv.links, sv.submitted_at, sv.submitted_by, sub_m.display_name AS submitted_by_name, sv.state,
                   r.id AS review_id, r.decision AS review_decision, r.note AS review_note,
+                  r.feedback_file_ids AS review_feedback_file_ids,
                   rev_m.display_name AS reviewer_name, r.reviewed_at
            FROM submissions s
            JOIN submission_versions sv ON sv.submission_id = s.id
@@ -1348,6 +1350,27 @@ export async function getMissionDetail(actor: AuthActor, missionId: string) {
         )
       : [];
 
+  const allFeedbackFileIds = [
+    ...new Set(
+      submissions.flatMap((s) =>
+        Array.isArray(s.review_feedback_file_ids) ? (s.review_feedback_file_ids as string[]) : [],
+      ),
+    ),
+  ];
+  const feedbackFileRows =
+    allFeedbackFileIds.length > 0
+      ? await query<{ id: string; original_name: string; safe_mime: string; size_bytes: string | number }>(
+          `SELECT id, original_name, safe_mime, size_bytes FROM files WHERE id = ANY($1::uuid[]) AND state = 'ACTIVE'`,
+          [allFeedbackFileIds],
+        )
+      : [];
+  const feedbackFileMap = new Map(
+    feedbackFileRows.map((f) => [
+      f.id,
+      { id: f.id, originalName: f.original_name, safeMime: f.safe_mime, sizeBytes: Number(f.size_bytes) },
+    ]),
+  );
+
   const pubReqIds = pubReqs.map((p) => p.id);
   const pubLinks =
     pubReqIds.length > 0
@@ -1398,7 +1421,7 @@ export async function getMissionDetail(actor: AuthActor, missionId: string) {
     urgencyOverrideReason: observer ? null : mission.urgency_override_reason,
     deadlineOriginal: new Date(mission.deadline_original).toISOString(),
     deadlineCurrent: new Date(mission.deadline_current).toISOString(),
-    isOverdue: !["DRAFT", "COMPLETED", "CANCELLED"].includes(mission.status) && new Date(mission.deadline_current).getTime() < nowMs,
+    isOverdue: !["DRAFT", "COMPLETED", "CANCELLED", "AWAITING_PUBLICATION"].includes(mission.status) && new Date(mission.deadline_current).getTime() < nowMs,
     startsAt: mission.starts_at ? new Date(mission.starts_at).toISOString() : null,
     assignedAt: mission.assigned_at ? new Date(mission.assigned_at).toISOString() : null,
     completionMode: mission.completion_mode,
@@ -1554,6 +1577,12 @@ export async function getMissionDetail(actor: AuthActor, missionId: string) {
                   note: sv.review_note,
                   reviewerName: sv.reviewer_name,
                   reviewedAt: sv.reviewed_at ? new Date(sv.reviewed_at).toISOString() : null,
+                  feedbackFiles: (Array.isArray(sv.review_feedback_file_ids)
+                    ? (sv.review_feedback_file_ids as string[])
+                    : []
+                  )
+                    .map((fid) => feedbackFileMap.get(fid))
+                    .filter((x): x is NonNullable<typeof x> => Boolean(x)),
                 }
               : null,
           files: subFiles
@@ -4149,5 +4178,121 @@ export async function updateTask(
     );
 
     return { taskId, missionId: task.mission_id, updated: true as const };
+  });
+}
+
+/** Chuyển hoặc tách hàng loạt nhiệm vụ (kể cả nhiệm vụ lẻ / đã hoàn thành) sang một khối khác hoặc tạo khối mới */
+export async function moveMissionsToGroup(
+  actor: AuthActor,
+  input: {
+    missionIds: string[];
+    targetGroupId?: string | null;
+    newGroupName?: string | null;
+  },
+  requestId?: string,
+) {
+  requirePermission(
+    actor,
+    "group.manage",
+    {},
+    "Chỉ Trưởng Ban (01.01) hoặc Phó Trưởng Ban (02) mới được tách / chuyển nhiệm vụ sang khối khác.",
+  );
+
+  const uniqueMissionIds = [...new Set(input.missionIds.filter(Boolean))];
+  if (uniqueMissionIds.length === 0) {
+    throw new AppError(400, "MISSIONS_REQUIRED", "Vui lòng chọn ít nhất 01 nhiệm vụ để chuyển khối.");
+  }
+
+  const cleanNewName = (input.newGroupName ?? "").trim();
+  if (!input.targetGroupId && cleanNewName.length < 2) {
+    throw new AppError(400, "TARGET_GROUP_REQUIRED", "Vui lòng chọn khối nhiệm vụ đích hoặc nhập tên khối mới (tối thiểu 2 ký tự).");
+  }
+
+  return withTransaction(async (tx) => {
+    let groupId = input.targetGroupId ?? "";
+    let groupName = "";
+    let createdNewGroup = false;
+
+    if (cleanNewName) {
+      // Kiểm tra nếu đã có khối trùng tên thì dùng lại, ngược lại tạo mới
+      const existingByName = await tx.query<{ id: string; name: string }>(
+        `SELECT id, name FROM task_groups WHERE lower(trim(name)) = lower($1) AND active = true LIMIT 1`,
+        [cleanNewName],
+      );
+      if (existingByName.rows[0]) {
+        groupId = existingByName.rows[0].id;
+        groupName = existingByName.rows[0].name;
+      } else {
+        const slug = cleanNewName
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/gi, "d")
+          .replace(/[^a-zA-Z0-9]+/g, "_")
+          .replace(/^_+|_+$/g, "")
+          .toUpperCase()
+          .slice(0, 28);
+        const code = `${slug || "KHOI"}_${Date.now().toString(36).slice(-4).toUpperCase()}`;
+        const ins = await tx.query<{ id: string; name: string }>(
+          `INSERT INTO task_groups (code, name, sort_order) VALUES ($1, $2, 10) RETURNING id, name`,
+          [code, cleanNewName],
+        );
+        groupId = ins.rows[0].id;
+        groupName = ins.rows[0].name;
+        createdNewGroup = true;
+      }
+    } else {
+      const gRes = await tx.query<{ id: string; name: string }>(
+        `SELECT id, name FROM task_groups WHERE id = $1 AND active = true`,
+        [groupId],
+      );
+      if (!gRes.rows[0]) {
+        throw new AppError(400, "INVALID_GROUP", "Khối nhiệm vụ đích không tồn tại hoặc đã ngừng hoạt động.");
+      }
+      groupName = gRes.rows[0].name;
+    }
+
+    const updated = await tx.query<{ id: string; code: string }>(
+      `UPDATE missions
+       SET group_id = $1, version = version + 1, updated_at = now()
+       WHERE id = ANY($2::uuid[])
+       RETURNING id, code`,
+      [groupId, uniqueMissionIds],
+    );
+
+    for (const m of updated.rows) {
+      await writeActivity(
+        {
+          missionId: m.id,
+          actorId: actor.memberId,
+          action: "MISSION_GROUP_MOVED",
+          summary: `${actor.displayName} đã chuyển nhiệm vụ ${m.code} sang khối "${groupName}".`,
+        },
+        tx,
+      );
+    }
+
+    await writeAudit(
+      {
+        actorId: actor.memberId,
+        action: "MISSIONS_GROUP_MOVED",
+        targetType: "TASK_GROUP",
+        targetId: groupId,
+        safeDiff: {
+          groupName,
+          createdNewGroup,
+          movedCount: updated.rows.length,
+          missionCodes: updated.rows.map((r) => r.code),
+        },
+        requestId,
+      },
+      tx,
+    );
+
+    return {
+      groupId,
+      groupName,
+      createdNewGroup,
+      movedCount: updated.rows.length,
+    };
   });
 }
